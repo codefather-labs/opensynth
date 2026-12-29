@@ -228,18 +228,22 @@ class OmniFxStudioView(context: Context) : View(context) {
     private val knobHits = ArrayList<KnobHit>()
     private val jackHits = ArrayList<JackHit>()
 
-    // Active drag state
+    // Active per-pointer multi-touch drag state (allows holding multiple notes WHILE turning knobs/faders!)
     private var draggingKnob: KnobHit? = null
+    private var knobPointerId = -1
     private var draggingKnobStartY = 0f
     private var draggingKnobStartVal = 0f
-    private var draggingFilterDot = false
-    private var draggingPitch = false
-    private var draggingMod = false
-    private var draggingRibbon = false
+    private var filterPointerId = -1
+    private var pitchPointerId = -1
+    private var modPointerId = -1
+    private var ribbonPointerId = -1
     private var draggingRibbonLastX = 0f
     private var draggingCableFrom: JackHit? = null
+    private var cablePointerId = -1
     private var draggingCableX = 0f
     private var draggingCableY = 0f
+    private var twoFingerStartCenterX = 0f
+    private var twoFingerArmed = false
 
     // Reusable Paints (zero allocations in onDraw!)
     private val pFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -1326,7 +1330,7 @@ class OmniFxStudioView(context: Context) : View(context) {
     }
 
     // ------------------------------------------------------------------------
-    // Touch Handling: Two-Finger Scrollable Keyboard + Knobs + Cables + Filter
+    // Touch Handling: True Independent Multi-Touch (hold chords + turn knobs/faders/filter simultaneously!)
     // ------------------------------------------------------------------------
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
@@ -1335,131 +1339,144 @@ class OmniFxStudioView(context: Context) : View(context) {
         val x = event.getX(idx)
         val y = event.getY(idx)
 
-        // Check if 2 fingers are simultaneously on the keyboard -> smooth 2-finger horizontal octave scroll!
-        val kbPointers = ArrayList<Int>()
+        // Check keyboard pointers (excluding any pointer already bound to a knob/fader/filter/cable/ribbon)
+        val kbIndices = ArrayList<Int>()
         for (i in 0 until event.pointerCount) {
+            val fpid = event.getPointerId(i)
+            if (fpid == knobPointerId || fpid == pitchPointerId || fpid == modPointerId ||
+                fpid == filterPointerId || fpid == cablePointerId || fpid == ribbonPointerId
+            ) continue
             if (rectKeyboard.contains(event.getX(i), event.getY(i))) {
-                kbPointers.add(i)
+                kbIndices.add(i)
             }
         }
 
-        if (kbPointers.size == 2 && (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_MOVE)) {
-            val centerX = (event.getX(kbPointers[0]) + event.getX(kbPointers[1])) * 0.5f
-            if (!twoFingerScrolling) {
+        // Two-finger parallel horizontal swipe on keyboard -> octave scroll (while stationary 2-finger chords still play!)
+        if (kbIndices.size == 2 && action == MotionEvent.ACTION_MOVE) {
+            val centerX = (event.getX(kbIndices[0]) + event.getX(kbIndices[1])) * 0.5f
+            if (!twoFingerArmed) {
+                twoFingerArmed = true
+                twoFingerStartCenterX = centerX
+                lastTwoFingerCenterX = centerX
+            } else if (!twoFingerScrolling && abs(centerX - twoFingerStartCenterX) > dp(16f)) {
+                // Confirmed intentional 2-finger horizontal swipe -> switch into octave scroll mode
                 twoFingerScrolling = true
                 lastTwoFingerCenterX = centerX
-                // Release any temporary note started by the first finger before the 2nd finger landed
-                for (f in activeFingers.values) {
-                    OpenSynthNative.noteOffMidi(f.pointerId)
-                }
+                for (f in activeFingers.values) OpenSynthNative.noteOffMidi(f.pointerId)
                 activeFingers.clear()
-            } else {
+            }
+            if (twoFingerScrolling) {
                 val dx = centerX - lastTwoFingerCenterX
                 lastTwoFingerCenterX = centerX
                 val kbH = (rectKeyboard.height() - dp(20f)).coerceAtLeast(dp(40f))
                 val whiteKeyW = (kbH * (498f / 244f)) / 7f
                 kbScrollWhiteKeys -= dx / whiteKeyW.coerceAtLeast(10f)
+                invalidate()
+                return true
             }
-            invalidate()
-            return true
-        }
-        if (twoFingerScrolling && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_CANCEL)) {
-            if (event.pointerCount <= 2) {
+        } else if (kbIndices.size != 2) {
+            twoFingerArmed = false
+            if (twoFingerScrolling && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_CANCEL)) {
                 twoFingerScrolling = false
             }
-            invalidate()
-            return true
         }
 
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                if (action == MotionEvent.ACTION_DOWN) {
-                    // Header taps
-                    if (rectPrevPreset.contains(x, y)) {
-                        presetIndex = (presetIndex + presetCount - 1) % presetCount
-                        OpenSynthNative.loadPresetIndex(presetIndex)
-                        refreshPresetFromRust()
-                        return true
-                    }
-                    if (rectNextPreset.contains(x, y)) {
-                        presetIndex = (presetIndex + 1) % presetCount
-                        OpenSynthNative.loadPresetIndex(presetIndex)
-                        refreshPresetFromRust()
-                        return true
-                    }
-                    if (rectPresetPill.contains(x, y)) {
-                        showPresetPickerDialog()
-                        return true
-                    }
-                    if (rectCablesBtn.contains(x, y)) {
-                        showCables = !showCables
-                        invalidate()
-                        return true
-                    }
-                    if (rectAddModBtn.contains(x, y)) {
-                        showAddModuleDialog()
-                        return true
-                    }
-                    if (rectSatTab.contains(x, y)) {
-                        satTabHarmonics = false; invalidate(); return true
-                    }
-                    if (rectHarmTab.contains(x, y)) {
-                        satTabHarmonics = true; invalidate(); return true
-                    }
+                // Every finger (1st, 2nd, 3rd...) can independently tap header controls, turn knobs,
+                // slide PITCH/MOD, drag filter dot, patch cables, OR hold notes on the keyboard!
+                if (rectPrevPreset.contains(x, y)) {
+                    presetIndex = (presetIndex + presetCount - 1) % presetCount
+                    OpenSynthNative.loadPresetIndex(presetIndex)
+                    refreshPresetFromRust()
+                    return true
+                }
+                if (rectNextPreset.contains(x, y)) {
+                    presetIndex = (presetIndex + 1) % presetCount
+                    OpenSynthNative.loadPresetIndex(presetIndex)
+                    refreshPresetFromRust()
+                    return true
+                }
+                if (rectPresetPill.contains(x, y)) {
+                    showPresetPickerDialog()
+                    return true
+                }
+                if (rectCablesBtn.contains(x, y)) {
+                    showCables = !showCables
+                    invalidate()
+                    return true
+                }
+                if (rectAddModBtn.contains(x, y)) {
+                    showAddModuleDialog()
+                    return true
+                }
+                if (rectSatTab.contains(x, y)) {
+                    satTabHarmonics = false; invalidate(); return true
+                }
+                if (rectHarmTab.contains(x, y)) {
+                    satTabHarmonics = true; invalidate(); return true
+                }
 
-                    // 3.5mm Output Jack -> start drag-to-patch cable!
+                // 3.5mm Output Jack -> start drag-to-patch cable!
+                if (cablePointerId == -1) {
                     val hitOut = jackHits.firstOrNull {
                         it.isOutput && hypot(x - it.cx, y - it.cy) <= dp(14f)
                     }
                     if (hitOut != null) {
                         draggingCableFrom = hitOut
+                        cablePointerId = pid
                         draggingCableX = x
                         draggingCableY = y
                         invalidate()
                         return true
                     }
+                }
 
-                    // Z2 Module Tile select or ribbon scroll
-                    val hitTile = tileHits.firstOrNull { it.first.contains(x, y) }
-                    if (hitTile != null) {
-                        selectedModuleId = hitTile.second
-                        draggingRibbon = true
+                // Z2 Module Tile select or ribbon scroll
+                val hitTile = tileHits.firstOrNull { it.first.contains(x, y) }
+                if (hitTile != null) {
+                    selectedModuleId = hitTile.second
+                    if (ribbonPointerId == -1) {
+                        ribbonPointerId = pid
                         draggingRibbonLastX = x
-                        invalidate()
-                        return true
                     }
+                    invalidate()
+                    return true
+                }
 
-                    // Z4 Rotary Knobs
+                // Z4 Rotary Knobs (works even while holding multiple notes!)
+                if (knobPointerId == -1) {
                     val hitKnob = knobHits.firstOrNull { it.rect.contains(x, y) }
                     if (hitKnob != null) {
                         draggingKnob = hitKnob
+                        knobPointerId = pid
                         draggingKnobStartY = y
                         val mod = modules.firstOrNull { it.id == hitKnob.nodeId }
                         draggingKnobStartVal = mod?.params?.get(hitKnob.param.id) ?: hitKnob.param.defaultVal
                         return true
                     }
-
-                    // Z3 Hero Filter Cutoff/Resonance direct touch drag
-                    if (rectHeroWave.contains(x, y)) {
-                        draggingFilterDot = true
-                        applyFilterTouch(x, y)
-                        return true
-                    }
-
-                    // PITCH & MOD capacitive strips
-                    if (rectPitchTrack.contains(x, y)) {
-                        draggingPitch = true
-                        applyPitchTouch(x, y)
-                        return true
-                    }
-                    if (rectModTrack.contains(x, y)) {
-                        draggingMod = true
-                        applyModTouch(x, y)
-                        return true
-                    }
                 }
 
-                // Z5 MicroFreak Scrollable Keyboard multi-touch play
+                // Z3 Hero Filter Cutoff/Resonance direct touch drag
+                if (filterPointerId == -1 && rectHeroWave.contains(x, y)) {
+                    filterPointerId = pid
+                    applyFilterTouch(x, y)
+                    return true
+                }
+
+                // PITCH & MOD capacitive faders/strips (works simultaneously with held notes!)
+                if (pitchPointerId == -1 && rectPitchTrack.contains(x, y)) {
+                    pitchPointerId = pid
+                    applyPitchTouch(x, y)
+                    return true
+                }
+                if (modPointerId == -1 && rectModTrack.contains(x, y)) {
+                    modPointerId = pid
+                    applyModTouch(x, y)
+                    return true
+                }
+
+                // Z5 MicroFreak Scrollable Keyboard multi-touch play (unlimited simultaneous fingers!)
                 if (rectKeyboard.contains(x, y)) {
                     val midi = keyboardPointToMidi(x, y)
                     val ny = (1f - (y - rectKeyboard.top) / rectKeyboard.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -1473,90 +1490,107 @@ class OmniFxStudioView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (draggingCableFrom != null) {
-                    draggingCableX = x
-                    draggingCableY = y
-                    invalidate()
-                    return true
-                }
-                val dk = draggingKnob
-                if (dk != null) {
-                    val dy = draggingKnobStartY - y
-                    val span = (dk.param.max - dk.param.min).coerceAtLeast(1e-5f)
-                    val newVal = (draggingKnobStartVal + (dy / dp(140f)) * span).coerceIn(dk.param.min, dk.param.max)
-                    modules.firstOrNull { it.id == dk.nodeId }?.params?.set(dk.param.id, newVal)
-                    OpenSynthNative.setParam(dk.nodeId, dk.param.id, newVal)
-                    invalidate()
-                    return true
-                }
-                if (draggingFilterDot) {
-                    applyFilterTouch(x, y)
-                    return true
-                }
-                if (draggingPitch) {
-                    applyPitchTouch(x, y)
-                    return true
-                }
-                if (draggingMod) {
-                    applyModTouch(x, y)
-                    return true
-                }
-                if (draggingRibbon) {
-                    val dx = x - draggingRibbonLastX
-                    draggingRibbonLastX = x
-                    ribbonScrollX -= dx
-                    invalidate()
-                    return true
-                }
-                // Update all active multi-touch keyboard fingers (exact relative glissando!)
-                var movedAny = false
+                var dirty = false
                 for (i in 0 until event.pointerCount) {
                     val fpid = event.getPointerId(i)
-                    val finger = activeFingers[fpid] ?: continue
                     val fx = event.getX(i)
                     val fy = event.getY(i)
-                    finger.x = fx
-                    finger.y = fy
-                    val ny = (1f - (fy - rectKeyboard.top) / rectKeyboard.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val z = ((event.getTouchMajor(i) / dp(40f)).coerceIn(0.25f, 1f) * 0.5f + ny * 0.5f).coerceIn(0.2f, 1f)
-                    finger.pressureZ = z
-                    val curMidi = keyboardPointToMidi(fx, fy)
-                    finger.currentMidi = curMidi
-                    val deltaSemi = curMidi - finger.startMidi
-                    OpenSynthNative.updateNoteExpression(fpid, deltaSemi, ny, z)
-                    movedAny = true
+
+                    if (fpid == cablePointerId && draggingCableFrom != null) {
+                        draggingCableX = fx
+                        draggingCableY = fy
+                        dirty = true
+                        continue
+                    }
+                    if (fpid == knobPointerId && draggingKnob != null) {
+                        val dk = draggingKnob!!
+                        val dy = draggingKnobStartY - fy
+                        val span = (dk.param.max - dk.param.min).coerceAtLeast(1e-5f)
+                        val newVal = (draggingKnobStartVal + (dy / dp(140f)) * span).coerceIn(dk.param.min, dk.param.max)
+                        modules.firstOrNull { it.id == dk.nodeId }?.params?.set(dk.param.id, newVal)
+                        OpenSynthNative.setParam(dk.nodeId, dk.param.id, newVal)
+                        dirty = true
+                        continue
+                    }
+                    if (fpid == filterPointerId) {
+                        applyFilterTouch(fx, fy)
+                        dirty = true
+                        continue
+                    }
+                    if (fpid == pitchPointerId) {
+                        applyPitchTouch(fx, fy)
+                        dirty = true
+                        continue
+                    }
+                    if (fpid == modPointerId) {
+                        applyModTouch(fx, fy)
+                        dirty = true
+                        continue
+                    }
+                    if (fpid == ribbonPointerId) {
+                        val dx = fx - draggingRibbonLastX
+                        draggingRibbonLastX = fx
+                        ribbonScrollX -= dx
+                        dirty = true
+                        continue
+                    }
+                    val finger = activeFingers[fpid]
+                    if (finger != null) {
+                        finger.x = fx
+                        finger.y = fy
+                        val ny = (1f - (fy - rectKeyboard.top) / rectKeyboard.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val z = ((event.getTouchMajor(i) / dp(40f)).coerceIn(0.25f, 1f) * 0.5f + ny * 0.5f).coerceIn(0.2f, 1f)
+                        finger.pressureZ = z
+                        val curMidi = keyboardPointToMidi(fx, fy)
+                        finger.currentMidi = curMidi
+                        val deltaSemi = curMidi - finger.startMidi
+                        OpenSynthNative.updateNoteExpression(fpid, deltaSemi, ny, z)
+                        dirty = true
+                    }
                 }
-                if (movedAny) invalidate()
+                if (dirty) invalidate()
                 return true
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
-                if (action != MotionEvent.ACTION_POINTER_UP) {
-                    val from = draggingCableFrom
-                    if (from != null) {
-                        val hitIn = jackHits.firstOrNull {
-                            !it.isOutput && it.nodeId != from.nodeId && hypot(x - it.cx, y - it.cy) <= dp(18f)
-                        }
-                        if (hitIn != null) {
-                            OpenSynthNative.connectCable(from.nodeId, from.portId, hitIn.nodeId, hitIn.portId, 1.0f)
-                            refreshPresetFromRust()
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    draggingCableFrom = null; cablePointerId = -1
+                    draggingKnob = null; knobPointerId = -1
+                    filterPointerId = -1
+                    if (pitchPointerId != -1) { pitchPointerId = -1; pitchStrip = 0f; OpenSynthNative.setPitchStrip(0f) }
+                    modPointerId = -1
+                    ribbonPointerId = -1
+                    for (f in activeFingers.values) OpenSynthNative.noteOffMidi(f.pointerId)
+                    activeFingers.clear()
+                    twoFingerArmed = false
+                    twoFingerScrolling = false
+                } else {
+                    if (pid == cablePointerId) {
+                        val from = draggingCableFrom
+                        if (from != null) {
+                            val hitIn = jackHits.firstOrNull {
+                                !it.isOutput && it.nodeId != from.nodeId && hypot(x - it.cx, y - it.cy) <= dp(18f)
+                            }
+                            if (hitIn != null) {
+                                OpenSynthNative.connectCable(from.nodeId, from.portId, hitIn.nodeId, hitIn.portId, 1.0f)
+                                refreshPresetFromRust()
+                            }
                         }
                         draggingCableFrom = null
+                        cablePointerId = -1
                     }
-                    draggingKnob = null
-                    draggingFilterDot = false
-                    if (draggingPitch) {
-                        draggingPitch = false
+                    if (pid == knobPointerId) {
+                        draggingKnob = null
+                        knobPointerId = -1
+                    }
+                    if (pid == filterPointerId) filterPointerId = -1
+                    if (pid == pitchPointerId) {
+                        pitchPointerId = -1
                         pitchStrip = 0f
                         OpenSynthNative.setPitchStrip(0f)
                     }
-                    draggingMod = false
-                    draggingRibbon = false
-                }
-                if (action == MotionEvent.ACTION_CANCEL) {
-                    for (f in activeFingers.values) OpenSynthNative.noteOffMidi(f.pointerId)
-                    activeFingers.clear()
-                } else {
+                    if (pid == modPointerId) modPointerId = -1
+                    if (pid == ribbonPointerId) ribbonPointerId = -1
                     val removed = activeFingers.remove(pid)
                     if (removed != null) {
                         OpenSynthNative.noteOffMidi(pid)
