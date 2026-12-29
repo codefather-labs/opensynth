@@ -103,7 +103,7 @@ class OmniFxStudioView(context: Context) : View(context) {
     private val bmpKnobTitanium: Bitmap by lazy { decode(R.drawable.knob_titanium) }
     private val bmpJackIdle: Bitmap by lazy { decode(R.drawable.jack_idle) }
     private val bmpJackActive: Bitmap by lazy { decode(R.drawable.jack_active) }
-    private val bmpKeyboard: Bitmap by lazy { decode(R.drawable.microfreak_keyboard) }
+    private val bmpOctaveTile: Bitmap by lazy { decode(R.drawable.microfreak_octave_tile) }
     private val bmpPitchMod: Bitmap by lazy { decode(R.drawable.pitch_mod_panel) }
 
     private val bmpIconOsc: Bitmap by lazy { decode(R.drawable.icon_osc) }
@@ -1185,20 +1185,35 @@ class OmniFxStudioView(context: Context) : View(context) {
     }
 
     /**
-     * Renders the 6-octave (C1..C7 = 42 white keys) MicroFreak gold-PCB capacitive keyboard
-     * by seamlessly tiling `microfreak_keyboard.png` (1064x320, exact 3.325 aspect ratio per 2 octaves)
-     * according to `kbScrollWhiteKeys`, with a slim 2-finger scroll indicator bar & live X/Y/Z halos!
+     * Renders a single unified full-width MicroFreak gold-PCB piano roll (6 octaves C1..C7 = 42 white keys)
+     * inside ONE seamless obsidian bezel using the bezel-free 1-octave tile (`microfreak_octave_tile.png`,
+     * exact 1:1 natural aspect ratio 498/244 = 2.041 per octave) with 2-finger horizontal scrolling & X/Y/Z halos!
      */
     private fun drawScrollableMicroFreakKeyboard(canvas: Canvas, r: RectF) {
+        // Unified outer obsidian hardware bezel
         drawCardBg(canvas, r)
         val scrollBarH = dp(10f)
-        val kbArea = RectF(r.left + dp(3f), r.top + scrollBarH + dp(2f), r.right - dp(3f), r.bottom - dp(3f))
+        val bezelPad = dp(4f)
+        val kbArea = RectF(
+            r.left + bezelPad,
+            r.top + scrollBarH + dp(2f),
+            r.right - bezelPad,
+            r.bottom - bezelPad,
+        )
 
-        // 2-octave tile width at exact 1:1 natural aspect ratio (1064/320 = 3.325)
-        val twoOctW = kbArea.height() * (1064f / 320f)
-        val whiteKeyW = (twoOctW * 0.94f) / 14f
-        val totalWhiteKeys = 42f // C1..B6 (6 octaves)
-        val visibleWhiteKeys = (kbArea.width() / whiteKeyW).coerceIn(7f, 28f)
+        // Recessed inner PCB trough (single continuous frame across full width!)
+        pFill.color = Color.rgb(18, 20, 26)
+        canvas.drawRoundRect(kbArea, dp(6f), dp(6f), pFill)
+        pStroke.color = Color.rgb(42, 46, 56)
+        pStroke.strokeWidth = dp(1f)
+        canvas.drawRoundRect(kbArea, dp(6f), dp(6f), pStroke)
+
+        val innerKb = RectF(kbArea.left + dp(2f), kbArea.top + dp(2f), kbArea.right - dp(2f), kbArea.bottom - dp(2f))
+        // 1-octave tile width at exact 1:1 natural aspect ratio (498/244 = 2.041)
+        val oneOctW = innerKb.height() * (498f / 244f)
+        val whiteKeyW = oneOctW / 7f
+        val totalWhiteKeys = 42f // C1..B6 (6 full octaves)
+        val visibleWhiteKeys = (innerKb.width() / whiteKeyW).coerceIn(7f, 42f)
         val maxScrollWhite = (totalWhiteKeys - visibleWhiteKeys).coerceAtLeast(0f)
         kbScrollWhiteKeys = kbScrollWhiteKeys.coerceIn(0f, maxScrollWhite)
 
@@ -1206,7 +1221,7 @@ class OmniFxStudioView(context: Context) : View(context) {
         val startOct = 1 + (kbScrollWhiteKeys / 7f).toInt()
         val endOct = (startOct + (visibleWhiteKeys / 7f).roundToInt()).coerceAtMost(7)
         val trackL = r.left + dp(8f)
-        val trackR = r.right - dp(80f)
+        val trackR = r.right - dp(84f)
         val trackY = r.top + scrollBarH * 0.65f
         pStroke.color = Color.rgb(38, 42, 52)
         pStroke.strokeWidth = dp(3f)
@@ -1223,17 +1238,23 @@ class OmniFxStudioView(context: Context) : View(context) {
         pText.textAlign = Paint.Align.RIGHT
         canvas.drawText("2-FINGER · C$startOct–C$endOct", r.right - dp(8f), r.top + scrollBarH * 0.9f, pText)
 
-        // Seamless tiled 1:1 MicroFreak PCB raster keyboard (3 tiles = 6 octaves)
+        // Seamless full-width continuous gold-PCB octaves (0 seams, 0 duplicated bezels!)
         canvas.save()
-        canvas.clipRect(kbArea)
+        pathTmp.reset()
+        pathTmp.addRoundRect(innerKb, dp(5f), dp(5f), Path.Direction.CW)
+        canvas.clipPath(pathTmp)
+
         val offsetPx = kbScrollWhiteKeys * whiteKeyW
-        val stepPx = 14f * whiteKeyW
-        val bezelInset = twoOctW * 0.03f
-        for (tileIdx in 0..2) {
-            val left = kbArea.left + tileIdx * stepPx - offsetPx - bezelInset
-            rectTmp.set(left, kbArea.top, left + twoOctW, kbArea.bottom)
-            if (rectTmp.right >= kbArea.left && rectTmp.left <= kbArea.right) {
-                canvas.drawBitmap(bmpKeyboard, null, rectTmp, pBmp)
+        for (octIdx in 0 until 6) {
+            val left = innerKb.left + octIdx * oneOctW - offsetPx
+            rectTmp.set(left, innerKb.top, left + oneOctW, innerKb.bottom)
+            if (rectTmp.right >= innerKb.left && rectTmp.left <= innerKb.right) {
+                canvas.drawBitmap(bmpOctaveTile, null, rectTmp, pBmp)
+                // Crisp subtle octave marker ("C1".."C6") at bottom-left of each C key
+                pText.color = Color.argb(130, 212, 175, 110)
+                pText.textSize = dp(7.2f)
+                pText.textAlign = Paint.Align.CENTER
+                canvas.drawText("C${octIdx + 1}", left + whiteKeyW * 0.5f, innerKb.bottom - dp(5f), pText)
             }
         }
 
@@ -1335,8 +1356,8 @@ class OmniFxStudioView(context: Context) : View(context) {
             } else {
                 val dx = centerX - lastTwoFingerCenterX
                 lastTwoFingerCenterX = centerX
-                val kbH = (rectKeyboard.height() - dp(15f)).coerceAtLeast(dp(40f))
-                val whiteKeyW = (kbH * (1064f / 320f) * 0.94f) / 14f
+                val kbH = (rectKeyboard.height() - dp(20f)).coerceAtLeast(dp(40f))
+                val whiteKeyW = (kbH * (498f / 244f)) / 7f
                 kbScrollWhiteKeys -= dx / whiteKeyW.coerceAtLeast(10f)
             }
             invalidate()
@@ -1556,9 +1577,9 @@ class OmniFxStudioView(context: Context) : View(context) {
         val whiteSemis = intArrayOf(0, 2, 4, 5, 7, 9, 11)
         val blackOffsets = arrayOf(1f to 1, 2f to 3, 4f to 6, 5f to 8, 6f to 10)
 
-        val kbH = (rectKeyboard.height() - dp(15f)).coerceAtLeast(dp(40f))
-        val whiteKeyW = (kbH * (1064f / 320f) * 0.94f) / 14f
-        val localWhite = ((x - (rectKeyboard.left + dp(3f))) / whiteKeyW) + kbScrollWhiteKeys
+        val kbH = (rectKeyboard.height() - dp(20f)).coerceAtLeast(dp(40f))
+        val whiteKeyW = (kbH * (498f / 244f)) / 7f
+        val localWhite = ((x - (rectKeyboard.left + dp(6f))) / whiteKeyW) + kbScrollWhiteKeys
         val clampedWhite = localWhite.coerceIn(0f, 41.999f)
         val oct = (floor(clampedWhite / 7f).toInt()).coerceIn(0, 5)
         val inOctWhite = clampedWhite - oct * 7f
