@@ -153,3 +153,30 @@ fn integration_android_full_bridge_373_presets_28_modules_scope_and_cables() {
         ),
     );
 }
+
+#[test]
+fn integration_android_universal_patching_res_drive_and_red_invalid_cables() {
+    let mut bridge = AndroidSynthBridge::new(48_000.0);
+    bridge.note_on_midi(1, 48.0, 0.9);
+
+    // Preset 0 (Massive Neuro Reese): Node 3 = Lfo (out port 3), Node 5 = MoogLadderFilter
+    // Ports on MoogLadderFilter: 1 = cutoff_cv, 2 = res_cv, 3 = drive_cv
+    bridge.connect_cable(3, 3, 5, 2, 1.0).expect("Lfo -> Res (port 2) must connect");
+    bridge.connect_cable(3, 3, 5, 3, 1.0).expect("Lfo -> Drive (port 3) must connect");
+    // Audio-rate modulation: WavetableOsc (node 2, port 4 audio_out) -> Drive CV (node 5, port 3)
+    bridge.connect_cable(2, 4, 5, 3, 0.8).expect("Osc Audio -> Drive CV must connect");
+    // Physically plug an invalid self-loop / out->out cable: must be stored without breaking audio!
+    bridge.connect_cable(5, 4, 5, 4, 1.0).expect("Invalid self-loop must still attach physically");
+
+    let json = bridge.current_preset_json();
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let cables = v["cables"].as_array().unwrap();
+    assert!(cables.iter().any(|c| c["from_node"] == 3 && c["to_node"] == 5 && c["to_port"] == 2), "Lfo->Res missing");
+    assert!(cables.iter().any(|c| c["from_node"] == 3 && c["to_node"] == 5 && c["to_port"] == 3), "Lfo->Drive missing");
+    assert!(cables.iter().any(|c| c["from_node"] == 5 && c["to_node"] == 5 && c["to_port"] == 4), "Red self-loop missing");
+
+    let mut buf = vec![0.0f32; 1024 * 2];
+    bridge.render_interleaved_f32(&mut buf);
+    let rms = (buf.iter().map(|s| s * s).sum::<f32>() / buf.len() as f32).sqrt();
+    assert!(rms > 0.02, "Audio must keep playing cleanly even with red invalid cable attached: {rms}");
+}

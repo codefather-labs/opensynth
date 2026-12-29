@@ -1402,7 +1402,8 @@ class OmniFxStudioView(context: Context) : View(context) {
     private fun drawPatchCablesOverlay(canvas: Canvas) {
         val byPort = HashMap<Pair<Int, Int>, JackHit>()
         for (j in jackHits) {
-            byPort[j.nodeId to j.portId] = j
+            // Keep the first jack for each (nodeId, portId) so Cutoff/Res/Drive are never shadowed!
+            byPort.putIfAbsent(j.nodeId to j.portId, j)
         }
         for (c in cables) {
             val j0 = byPort[c.fromNode to c.fromPort]
@@ -1423,17 +1424,30 @@ class OmniFxStudioView(context: Context) : View(context) {
         }
         val from = draggingCableFrom
         if (from != null) {
-            // Check if currently hovering over ANY target jack — preview RED immediately before drop if invalid!
-            val hoverTarget = jackHits.firstOrNull {
-                !(it.nodeId == from.nodeId && it.portId == from.portId) &&
-                    hypot(draggingCableX - it.cx, draggingCableY - it.cy) <= dp(22f)
+            // Snap-highlight the nearest target jack within generous touch radius (32dp)
+            val hoverTarget = jackHits
+                .filter { !(it.nodeId == from.nodeId && it.portId == from.portId) && hypot(draggingCableX - it.cx, draggingCableY - it.cy) <= dp(32f) }
+                .minByOrNull { hypot(draggingCableX - it.cx, draggingCableY - it.cy) }
+            val (effFrom, effTo) = if (hoverTarget != null && !from.isOutput && hoverTarget.isOutput) {
+                hoverTarget to from
+            } else {
+                from to hoverTarget
             }
+            val invalid = effTo != null && !isJackPairValid(effFrom, effTo)
             val col = when {
-                hoverTarget != null && !isJackPairValid(from, hoverTarget) -> Color.rgb(239, 68, 68)
-                from.isAudio -> Color.rgb(56, 189, 248)
+                invalid -> Color.rgb(239, 68, 68)
+                effFrom.isAudio -> Color.rgb(56, 189, 248)
                 else -> Color.rgb(245, 158, 11)
             }
-            drawGlowingCable(canvas, from.cx, from.cy, draggingCableX, draggingCableY, col)
+            val endX = hoverTarget?.cx ?: draggingCableX
+            val endY = hoverTarget?.cy ?: draggingCableY
+            if (hoverTarget != null) {
+                // Glowing snap halo on target jack so user sees exact plug target before releasing!
+                pStroke.color = col
+                pStroke.strokeWidth = dp(2.2f)
+                canvas.drawCircle(hoverTarget.cx, hoverTarget.cy, dp(10f), pStroke)
+            }
+            drawGlowingCable(canvas, from.cx, from.cy, endX, endY, col)
         }
     }
 
@@ -1551,17 +1565,17 @@ class OmniFxStudioView(context: Context) : View(context) {
                     satTabHarmonics = true; invalidate(); return true
                 }
 
-                // 3.5mm Jack interaction:
-                // 1) Grab an already-plugged INPUT jack -> unplugs cable (drop in empty space to remove, or drop on another input to re-patch!)
-                // 2) Grab an OUTPUT jack -> starts dragging a new patch cable!
+                // 3.5mm Jack interaction (works in BOTH directions: Out->In, In->Out, and pull-to-unplug!):
                 if (cablePointerId == -1) {
-                    val hitInPlugged = jackHits.firstOrNull { j ->
-                        !j.isOutput && hypot(x - j.cx, y - j.cy) <= dp(16f) &&
-                            cables.any { it.toNode == j.nodeId && it.toPort == j.portId }
-                    }
-                    if (hitInPlugged != null) {
-                        val existing = cables.lastOrNull {
-                            it.toNode == hitInPlugged.nodeId && it.toPort == hitInPlugged.portId
+                    val nearestJack = jackHits
+                        .filter { hypot(x - it.cx, y - it.cy) <= dp(18f) }
+                        .minByOrNull { hypot(x - it.cx, y - it.cy) }
+                    if (nearestJack != null) {
+                        // If touching a plugged INPUT jack (or a jack with an incoming cable), unplug & grab it!
+                        val existing = if (!nearestJack.isOutput) {
+                            cables.lastOrNull { it.toNode == nearestJack.nodeId && it.toPort == nearestJack.portId }
+                        } else {
+                            null
                         }
                         if (existing != null) {
                             OpenSynthNative.disconnectCable(
@@ -1577,7 +1591,6 @@ class OmniFxStudioView(context: Context) : View(context) {
                                 it.nodeId == existing.fromNode && it.isOutput
                             }
                             if (srcJack != null) {
-                                // Keep cable held by finger: drop in empty space = unplugged, drop on new input = re-patched!
                                 draggingCableFrom = srcJack
                                 cablePointerId = pid
                                 draggingCableX = x
@@ -1586,13 +1599,8 @@ class OmniFxStudioView(context: Context) : View(context) {
                             invalidate()
                             return true
                         }
-                    }
-
-                    val hitOut = jackHits.firstOrNull {
-                        it.isOutput && hypot(x - it.cx, y - it.cy) <= dp(15f)
-                    }
-                    if (hitOut != null) {
-                        draggingCableFrom = hitOut
+                        // Otherwise start dragging a new cable from ANY jack (Output OR unplugged Input!)
+                        draggingCableFrom = nearestJack
                         cablePointerId = pid
                         draggingCableX = x
                         draggingCableY = y
@@ -1737,13 +1745,17 @@ class OmniFxStudioView(context: Context) : View(context) {
                     if (pid == cablePointerId) {
                         val from = draggingCableFrom
                         if (from != null) {
-                            // Allow plugging into ANY jack physically (even invalid/cyclic/out->out -> glows RED!)
-                            val hitAny = jackHits.firstOrNull {
-                                !(it.nodeId == from.nodeId && it.portId == from.portId) &&
-                                    hypot(x - it.cx, y - it.cy) <= dp(22f)
-                            }
+                            // Snap to nearest jack within generous 32dp touch radius; flip In->Out into Out->In automatically!
+                            val hitAny = jackHits
+                                .filter { !(it.nodeId == from.nodeId && it.portId == from.portId) && hypot(x - it.cx, y - it.cy) <= dp(32f) }
+                                .minByOrNull { hypot(x - it.cx, y - it.cy) }
                             if (hitAny != null) {
-                                OpenSynthNative.connectCable(from.nodeId, from.portId, hitAny.nodeId, hitAny.portId, 1.0f)
+                                val (src, dst) = if (!from.isOutput && hitAny.isOutput) {
+                                    hitAny to from
+                                } else {
+                                    from to hitAny
+                                }
+                                OpenSynthNative.connectCable(src.nodeId, src.portId, dst.nodeId, dst.portId, 1.0f)
                                 refreshPresetFromRust()
                             }
                         }
