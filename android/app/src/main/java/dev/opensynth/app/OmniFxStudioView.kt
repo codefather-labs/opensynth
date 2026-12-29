@@ -1451,10 +1451,45 @@ class OmniFxStudioView(context: Context) : View(context) {
                     satTabHarmonics = true; invalidate(); return true
                 }
 
-                // 3.5mm Output Jack -> start drag-to-patch cable!
+                // 3.5mm Jack interaction:
+                // 1) Grab an already-plugged INPUT jack -> unplugs cable (drop in empty space to remove, or drop on another input to re-patch!)
+                // 2) Grab an OUTPUT jack -> starts dragging a new patch cable!
                 if (cablePointerId == -1) {
+                    val hitInPlugged = jackHits.firstOrNull { j ->
+                        !j.isOutput && hypot(x - j.cx, y - j.cy) <= dp(16f) &&
+                            cables.any { it.toNode == j.nodeId && it.toPort == j.portId }
+                    }
+                    if (hitInPlugged != null) {
+                        val existing = cables.lastOrNull {
+                            it.toNode == hitInPlugged.nodeId && it.toPort == hitInPlugged.portId
+                        }
+                        if (existing != null) {
+                            OpenSynthNative.disconnectCable(
+                                existing.fromNode,
+                                existing.fromPort,
+                                existing.toNode,
+                                existing.toPort,
+                            )
+                            refreshPresetFromRust()
+                            val srcJack = jackHits.firstOrNull {
+                                it.nodeId == existing.fromNode && it.portId == existing.fromPort && it.isOutput
+                            } ?: jackHits.firstOrNull {
+                                it.nodeId == existing.fromNode && it.isOutput
+                            }
+                            if (srcJack != null) {
+                                // Keep cable held by finger: drop in empty space = unplugged, drop on new input = re-patched!
+                                draggingCableFrom = srcJack
+                                cablePointerId = pid
+                                draggingCableX = x
+                                draggingCableY = y
+                            }
+                            invalidate()
+                            return true
+                        }
+                    }
+
                     val hitOut = jackHits.firstOrNull {
-                        it.isOutput && hypot(x - it.cx, y - it.cy) <= dp(14f)
+                        it.isOutput && hypot(x - it.cx, y - it.cy) <= dp(15f)
                     }
                     if (hitOut != null) {
                         draggingCableFrom = hitOut
