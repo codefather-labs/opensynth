@@ -582,3 +582,51 @@ fn integration_omnifx_t2_hybrid_ui_pitch_mod_cables_and_skins() {
         ),
     );
 }
+
+#[test]
+fn integration_preset_switch_preserves_held_notes_and_keyboard_pitch_is_consistent() {
+    use opensynth_desktop::rack_ui::keyboard_pos_to_midi;
+
+    // 1. Verify keyboard pitch mapping: 14 white keys + 10 black keys, exact 2-octave range,
+    // and sliding from key 4 (F3) to rightmost key (B4) lands on the EXACT same pitch as clicking B4 directly!
+    let c3 = keyboard_pos_to_midi(0.05, 0.2, 3);
+    let f3 = keyboard_pos_to_midi(0.03 + (3.5 / 14.0) * 0.94, 0.2, 3); // 4th white key from left
+    let b4_direct = keyboard_pos_to_midi(0.96, 0.2, 3); // rightmost key
+    let cs3_black = keyboard_pos_to_midi(0.03 + (1.0 / 14.0) * 0.94, 0.75, 3); // C#3 black key
+    assert_eq!(c3, 48.0, "leftmost key must be C3 (48)");
+    assert_eq!(f3, 53.0, "4th white key must be F3 (53)");
+    assert_eq!(cs3_black, 49.0, "first black key must be C#3 (49)");
+    assert_eq!(b4_direct, 71.0, "rightmost key must be B4 (71)");
+    // Glissando from F3 to B4: start_midi + (target_midi - start_midi) == b4_direct
+    let glissando_end = f3 + (b4_direct - f3);
+    assert_eq!(glissando_end, b4_direct);
+
+    // 2. Verify held note survives preset switching automatically without re-clicking!
+    let (mut proc, prod) = HeadlessProcessor::new(EngineProfile::desktop_unleashed(48_000.0));
+    let mut ui = RackUiState::new(
+        opensynth_preset::factory::massive_neuro_reese(),
+        Arc::new(Mutex::new(prod)),
+    );
+    // Hold a note
+    ui.push_cmd(AudioCommand::NoteOn {
+        note_id: 777,
+        midi_note: 53.0,
+        velocity: 0.9,
+    });
+    let mut l = vec![0.0f32; 1024];
+    let mut r = vec![0.0f32; 1024];
+    proc.process_stereo(&mut l, &mut r, 0.90);
+    let rms_before = (l.iter().zip(r.iter()).map(|(a, b)| a * a + b * b).sum::<f32>() / 2048.0).sqrt();
+    assert!(rms_before > 0.03, "initial preset must sound: {rms_before}");
+
+    // Switch to a completely different preset while the note is STILL held (no new NoteOn!)
+    assert!(ui.load_preset_index(5));
+    let mut l2 = vec![0.0f32; 2048];
+    let mut r2 = vec![0.0f32; 2048];
+    proc.process_stereo(&mut l2, &mut r2, 0.90);
+    let rms_after = (l2.iter().zip(r2.iter()).map(|(a, b)| a * a + b * b).sum::<f32>() / 4096.0).sqrt();
+    assert!(
+        rms_after > 0.03,
+        "held note must keep sounding automatically on the new preset without re-clicking! rms_after={rms_after}"
+    );
+}

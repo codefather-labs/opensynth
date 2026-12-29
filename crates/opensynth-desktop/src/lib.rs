@@ -4,6 +4,7 @@
 pub mod bridge;
 pub mod live_router;
 pub mod rack_ui;
+pub mod sys_metrics;
 pub mod theme;
 pub mod ui_assets;
 pub mod widgets;

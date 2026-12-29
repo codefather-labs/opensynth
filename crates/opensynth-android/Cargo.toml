@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 opensynth-core = { path = "../opensynth-core" }
 opensynth-preset = { path = "../opensynth-preset" }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 opensynth-api = { path = "../opensynth-api" }

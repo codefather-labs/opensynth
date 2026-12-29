@@ -2,67 +2,46 @@ package dev.opensynth.app
 
 import android.app.Activity
 import android.os.Bundle
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.LinearLayout
+import android.view.View
+import android.view.WindowManager
 
 /**
- * Standalone Android host activity for OpenSynth with live 1-tap 6-skin switcher
- * above the full-width MicroFreakTouchSurface.
+ * Adaptive Landscape + Portrait Android host activity for OpenSynth's OmniFX Obsidian Studio UI.
+ * Hosts the full-screen hardware-accelerated `OmniFxStudioView` wired directly via JNI to
+ * `opensynth-core` (`#![no_std]` zero-alloc DSP) and Google Oboe low-latency stereo audio.
  */
 class MainActivity : Activity() {
-    private lateinit var touchSurface: MicroFreakTouchSurface
-    private lateinit var skinBar: LinearLayout
+    private lateinit var studioView: OmniFxStudioView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-        }
-
-        skinBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(12, 8, 12, 8)
-        }
-
-        touchSurface = MicroFreakTouchSurface(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f,
-            )
-        }
-
-        for (skinOption in OpenSynthSkin.values()) {
-            val btn = Button(this).apply {
-                text = skinOption.label
-                textSize = 11f
-                setOnClickListener {
-                    touchSurface.skin = skinOption
-                    skinBar.setBackgroundColor(skinOption.bgColor)
-                }
-            }
-            skinBar.addView(btn)
-        }
-        skinBar.setBackgroundColor(touchSurface.skin.bgColor)
-
-        root.addView(skinBar)
-        root.addView(touchSurface)
-        setContentView(root)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        studioView = OmniFxStudioView(this)
+        setContentView(studioView)
+        enableImmersiveMode()
     }
 
     override fun onResume() {
         super.onResume()
+        enableImmersiveMode()
         OpenSynthNative.initAudio()
+        studioView.refreshPresetFromRust()
     }
 
     override fun onPause() {
         OpenSynthNative.stopAudio()
         super.onPause()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun enableImmersiveMode() {
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        )
     }
 }

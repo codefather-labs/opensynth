@@ -311,11 +311,22 @@ impl<const VOICES: usize, const NODES: usize> SynthEngine<VOICES, NODES> {
         }
         let compiled = GraphCompiler::compile(&bp.spec, &self.profile)?;
         let out_slot = bp.output_node.and_then(|id| compiled.slot_for_node_id(id));
+        let node_count = compiled.node_count();
         let max_v = self.effective_max_voices();
         for (vi, v) in self.voices[..max_v].iter_mut().enumerate() {
+            // Preserve any currently held note (keyboard / MIDI / DAW piano roll / touch)
+            // so switching presets immediately plays the new patch on the held note!
+            let was_held = v.active && v.expression.gate;
             v.load_blueprint(bp, vi);
-            v.active = false;
-            v.expression.gate = false;
+            if was_held {
+                v.active = true;
+                v.expression.gate = true;
+                v.tail_samples = 0;
+                v.retrigger_note(node_count);
+            } else {
+                v.active = false;
+                v.expression.gate = false;
+            }
         }
         self.compiled = Some(compiled);
         self.output_slot = out_slot;

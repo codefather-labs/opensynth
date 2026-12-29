@@ -100,3 +100,56 @@ fn integration_three_finger_microfreak_mpe_gesture_sequence() {
         ),
     );
 }
+
+#[test]
+fn integration_android_full_bridge_373_presets_28_modules_scope_and_cables() {
+    let mut bridge = AndroidSynthBridge::new(48_000.0);
+    assert_eq!(bridge.preset_count(), 373);
+    assert!(!bridge.preset_name(0).is_empty());
+
+    // Verify all 28 modules present in catalog JSON
+    let cat_json = AndroidSynthBridge::module_catalog_json();
+    let catalog: serde_json::Value = serde_json::from_str(&cat_json).unwrap();
+    assert_eq!(catalog.as_array().unwrap().len(), 28);
+
+    // Hold a MIDI note, render audio, switch preset, verify held note survives & scope ring fills!
+    bridge.note_on_midi(1, 53.0, 0.9);
+    let mut buf = vec![0.0f32; 1024 * 2];
+    bridge.render_interleaved_f32(&mut buf);
+    let rms1 = (buf.iter().map(|s| s * s).sum::<f32>() / buf.len() as f32).sqrt();
+    assert!(rms1 > 0.02, "initial Android render must be audible: {rms1}");
+
+    // Switch preset while note is held
+    let rep = bridge.load_preset_index(12).unwrap();
+    assert!(rep.compatible);
+    bridge.render_interleaved_f32(&mut buf);
+    let rms2 = (buf.iter().map(|s| s * s).sum::<f32>() / buf.len() as f32).sqrt();
+    assert!(rms2 > 0.02, "held note must survive preset switch on Android: {rms2}");
+
+    // Insert HarmonicExciter, connect cable, tweak macro & reverb
+    let new_id = bridge.insert_module("HarmonicExciter").unwrap();
+    assert!(new_id > 1);
+    bridge.set_param(new_id, 0, 0.55);
+    bridge.set_master_reverb(0.30, 0.84, 0.35);
+    bridge.render_interleaved_f32(&mut buf);
+
+    let mut scope = [0.0f32; 256];
+    bridge.copy_scope_samples(&mut scope);
+    let scope_peak = scope.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+    let meters = bridge.meter_levels();
+    assert!(scope_peak > 0.01, "scope ring must capture live audio: {scope_peak}");
+    assert!(meters[0] > 0.01 && meters[1] > 0.01, "stereo meters must be active: {meters:?}");
+
+    bridge.remove_module(new_id).unwrap();
+    bridge.note_off_midi(1);
+
+    let dbg = DebugConfig::from_env();
+    emit_callback(
+        &dbg,
+        "android_t1_rust_bridge_verified",
+        &format!(
+            "presets=373, modules=28, held_rms={:.4}, scope_peak={:.4}, meters=[{:.3},{:.3}]",
+            rms2, scope_peak, meters[0], meters[1]
+        ),
+    );
+}

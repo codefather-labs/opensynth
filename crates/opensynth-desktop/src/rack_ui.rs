@@ -18,6 +18,7 @@ use rtrb::{Consumer, Producer};
 
 use crate::bridge::AudioCommand;
 use crate::live_router::{parse_theme_name, start_live_ui_router, LiveRouterHandle, LiveStateSnapshot, LiveUiEvent};
+use crate::sys_metrics::ResourceMonitor;
 use crate::theme::{CardStyle, ThemeKind, ThemeTokens};
 use crate::ui_assets::UiRasterAtlas;
 use crate::widgets::{
@@ -151,6 +152,7 @@ pub struct RackUiState {
     pub touch_x: f32,
     pub touch_y: f32,
     pub touch_z: f32,
+    pub touch_start_midi: f32,
     pub cable_vis: CableVisibility,
     pub base_octave: i32,
     pub held_keys: HashSet<u8>,
@@ -171,6 +173,7 @@ pub struct RackUiState {
     pub pitch_strip: f32,
     pub mod_strip: f32,
     pub rack_view_expanded: bool,
+    res_monitor: ResourceMonitor,
 }
 
 impl RackUiState {
@@ -208,6 +211,7 @@ impl RackUiState {
             touch_x: 0.5,
             touch_y: 0.5,
             touch_z: 0.5,
+            touch_start_midi: 60.0,
             cable_vis: CableVisibility::On,
             base_octave: 3,
             held_keys: HashSet::new(),
@@ -228,6 +232,7 @@ impl RackUiState {
             pitch_strip: 0.0,
             mod_strip: 0.25,
             rack_view_expanded: false,
+            res_monitor: ResourceMonitor::new(),
         }
     }
 
@@ -1583,31 +1588,46 @@ impl RackUiState {
                 let desired = Vec2::new(ui.available_width(), 126.0);
                 let (rect, response) = ui.allocate_exact_size(desired, Sense::click_and_drag());
 
-                if let Some(pos) = response.interact_pointer_pos() {
-                    let nx = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
-                    let ny = (1.0 - (pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-                    let nz = if ui.input(|i| i.modifiers.shift) { 0.95 } else { 0.4 + ny * 0.55 };
-                    self.touch_x = nx;
-                    self.touch_y = ny;
-                    self.touch_z = nz;
-                    if response.drag_started() || response.clicked() {
-                        let midi = 48.0 + nx * 24.0;
-                        self.touch_active = true;
-                        self.push_cmd(AudioCommand::NoteOn {
-                            note_id: 777,
-                            midi_note: midi,
-                            velocity: nz,
-                        });
-                    } else if self.touch_active && response.dragged() {
-                        self.push_cmd(AudioCommand::UpdateExpression {
-                            note_id: 777,
-                            pitch_bend_semitones: (nx - 0.5) * 12.0,
-                            slide_y: ny,
-                            pressure_z: nz,
-                        });
+                let primary_down = ui.input(|i| i.pointer.primary_down());
+                let ptr_on_kb = response.is_pointer_button_down_on()
+                    || (self.touch_active && primary_down);
+                if ptr_on_kb {
+                    if let Some(pos) = response
+                        .interact_pointer_pos()
+                        .or_else(|| ui.input(|i| i.pointer.interact_pos()))
+                    {
+                        let nx = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+                        let ny = (1.0 - (pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
+                        let nz = if ui.input(|i| i.modifiers.shift) { 0.95 } else { 0.4 + ny * 0.55 };
+                        self.touch_x = nx;
+                        self.touch_y = ny;
+                        self.touch_z = nz;
+                        let target_midi = keyboard_pos_to_midi(nx, ny, self.base_octave);
+                        if !self.touch_active {
+                            self.touch_active = true;
+                            self.touch_start_midi = target_midi;
+                            self.push_cmd(AudioCommand::NoteOn {
+                                note_id: 777,
+                                midi_note: target_midi,
+                                velocity: nz,
+                            });
+                            self.push_cmd(AudioCommand::UpdateExpression {
+                                note_id: 777,
+                                pitch_bend_semitones: self.pitch_strip * 2.0,
+                                slide_y: ny.max(self.mod_strip),
+                                pressure_z: nz,
+                            });
+                        } else {
+                            let delta_semi = target_midi - self.touch_start_midi;
+                            self.push_cmd(AudioCommand::UpdateExpression {
+                                note_id: 777,
+                                pitch_bend_semitones: self.pitch_strip * 2.0 + delta_semi,
+                                slide_y: ny.max(self.mod_strip),
+                                pressure_z: nz,
+                            });
+                        }
                     }
-                }
-                if response.drag_stopped() && self.touch_active {
+                } else if self.touch_active {
                     self.touch_active = false;
                     self.push_cmd(AudioCommand::NoteOff { note_id: 777 });
                 }
@@ -2230,6 +2250,49 @@ impl RackUiState {
                     }
 
                     ui.add_space(10.0);
+                    // Live CPU % & RAM MB Resource Telemetry Pill
+                    let res = self.res_monitor.poll();
+                    let cpu_col = if res.cpu_percent > 70.0 {
+                        Color32::from_rgb(251, 113, 133)
+                    } else if res.cpu_percent > 35.0 {
+                        Color32::from_rgb(245, 158, 11)
+                    } else {
+                        Color32::from_rgb(52, 211, 153)
+                    };
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgb(20, 22, 28))
+                        .stroke(Stroke::new(1.0_f32, tokens.card_border))
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+                                ui.label(
+                                    RichText::new(format!("CPU {:4.1}%", res.cpu_percent))
+                                        .monospace()
+                                        .size(9.5)
+                                        .color(cpu_col),
+                                );
+                                // Mini live CPU load bar
+                                let (bar_r, _) = ui.allocate_exact_size(Vec2::new(34.0, 6.0), Sense::hover());
+                                let bp = ui.painter_at(bar_r);
+                                bp.rect_filled(bar_r, 3.0, Color32::from_rgb(34, 38, 48));
+                                let bw = (bar_r.width() * (res.cpu_percent / 100.0).clamp(0.04, 1.0)).max(2.0);
+                                bp.rect_filled(
+                                    Rect::from_min_size(bar_r.min, Vec2::new(bw, bar_r.height())),
+                                    3.0,
+                                    cpu_col,
+                                );
+                                ui.label(
+                                    RichText::new(format!("RAM {:.0}MB", res.ram_mb))
+                                        .monospace()
+                                        .size(9.5)
+                                        .color(Color32::from_rgb(56, 189, 248)),
+                                );
+                            });
+                        });
+
+                    ui.add_space(6.0);
                     // Master Hall Reverb quick mix
                     ui.label(RichText::new("Hall").size(10.0).color(tokens.text_muted));
                     let mut rev_mix = self.master_reverb[0];
@@ -2422,31 +2485,48 @@ impl RackUiState {
                     // Z5-B: MicroFreak 2-Octave Gold-PCB Capacitive Touch Keyboard (Exact 1:1 Raster)
                     let (kb_rect, kb_resp) =
                         ui.allocate_exact_size(Vec2::new(kb_w, deck_h), Sense::click_and_drag());
-                    if let Some(pos) = kb_resp.interact_pointer_pos() {
-                        let nx = ((pos.x - kb_rect.left()) / kb_rect.width().max(1.0)).clamp(0.0, 1.0);
-                        let ny = (1.0 - (pos.y - kb_rect.top()) / kb_rect.height().max(1.0)).clamp(0.0, 1.0);
-                        let nz = if ui.input(|i| i.modifiers.shift) { 0.95 } else { 0.42 + ny * 0.54 };
-                        self.touch_x = nx;
-                        self.touch_y = ny;
-                        self.touch_z = nz;
-                        if kb_resp.drag_started() || kb_resp.clicked() {
-                            let midi = ((self.base_octave + 1) * 12) as f32 + nx * 24.0;
-                            self.touch_active = true;
-                            self.push_cmd(AudioCommand::NoteOn {
-                                note_id: 777,
-                                midi_note: midi,
-                                velocity: nz,
-                            });
-                        } else if self.touch_active && kb_resp.dragged() {
-                            self.push_cmd(AudioCommand::UpdateExpression {
-                                note_id: 777,
-                                pitch_bend_semitones: self.pitch_strip * 2.0 + (nx - 0.5) * 6.0,
-                                slide_y: ny.max(self.mod_strip),
-                                pressure_z: nz,
-                            });
+                    let primary_down = ui.input(|i| i.pointer.primary_down());
+                    let ptr_on_kb = kb_resp.is_pointer_button_down_on()
+                        || (self.touch_active && primary_down);
+                    if ptr_on_kb {
+                        if let Some(pos) = kb_resp
+                            .interact_pointer_pos()
+                            .or_else(|| ui.input(|i| i.pointer.interact_pos()))
+                        {
+                            let nx = ((pos.x - kb_rect.left()) / kb_rect.width().max(1.0)).clamp(0.0, 1.0);
+                            let ny = (1.0 - (pos.y - kb_rect.top()) / kb_rect.height().max(1.0)).clamp(0.0, 1.0);
+                            let nz = if ui.input(|i| i.modifiers.shift) { 0.95 } else { 0.42 + ny * 0.54 };
+                            self.touch_x = nx;
+                            self.touch_y = ny;
+                            self.touch_z = nz;
+                            let target_midi = keyboard_pos_to_midi(nx, ny, self.base_octave);
+                            if !self.touch_active {
+                                self.touch_active = true;
+                                self.touch_start_midi = target_midi;
+                                self.push_cmd(AudioCommand::NoteOn {
+                                    note_id: 777,
+                                    midi_note: target_midi,
+                                    velocity: nz,
+                                });
+                                self.push_cmd(AudioCommand::UpdateExpression {
+                                    note_id: 777,
+                                    pitch_bend_semitones: self.pitch_strip * 2.0,
+                                    slide_y: ny.max(self.mod_strip),
+                                    pressure_z: nz,
+                                });
+                            } else {
+                                // Glissando relative to initial key: sliding to any key reaches the
+                                // EXACT same pitch as clicking that key directly!
+                                let delta_semi = target_midi - self.touch_start_midi;
+                                self.push_cmd(AudioCommand::UpdateExpression {
+                                    note_id: 777,
+                                    pitch_bend_semitones: self.pitch_strip * 2.0 + delta_semi,
+                                    slide_y: ny.max(self.mod_strip),
+                                    pressure_z: nz,
+                                });
+                            }
                         }
-                    }
-                    if kb_resp.drag_stopped() && self.touch_active {
+                    } else if self.touch_active {
                         self.touch_active = false;
                         self.push_cmd(AudioCommand::NoteOff { note_id: 777 });
                     }
@@ -3185,6 +3265,44 @@ impl RackUiState {
             self.open_hud = if close_hud { None } else { Some(hud) };
         }
     }
+}
+
+/// Map normalized `(nx, ny)` in `[0..1] x [0..1]` (`ny=1` top, `ny=0` bottom) onto the
+/// exact 2-octave (14 white keys + 10 black keys in 2-3-2-3 layout) MicroFreak PCB keyboard.
+pub fn keyboard_pos_to_midi(nx: f32, ny: f32, base_octave: i32) -> f32 {
+    const WHITE_SEMITONES: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+    // Black keys sit on the boundaries between white keys (0|1=C#, 1|2=D#, 3|4=F#, 4|5=G#, 5|6=A#)
+    const BLACK_KEYS: [(f32, i32); 10] = [
+        (1.0, 1),
+        (2.0, 3),
+        (4.0, 6),
+        (5.0, 8),
+        (6.0, 10),
+        (8.0, 13),
+        (9.0, 15),
+        (11.0, 18),
+        (12.0, 20),
+        (13.0, 22),
+    ];
+
+    let base_midi = (base_octave + 1) * 12;
+    // Account for the ~3% dark outer bezel on left & right of `microfreak_keyboard.png`
+    let kx = ((nx - 0.03) / 0.94).clamp(0.0, 0.9999);
+    let white_pos = kx * 14.0;
+
+    // Upper 62% of the keyboard height contains the 10 black keys
+    if ny > 0.38 {
+        for &(boundary, semi) in &BLACK_KEYS {
+            if (white_pos - boundary).abs() < 0.32 {
+                return (base_midi + semi) as f32;
+            }
+        }
+    }
+
+    let white_idx = (white_pos.floor() as usize).min(13);
+    let oct = (white_idx / 7) as i32;
+    let deg = white_idx % 7;
+    (base_midi + oct * 12 + WHITE_SEMITONES[deg]) as f32
 }
 
 fn pretty_param_label(raw: &str) -> String {

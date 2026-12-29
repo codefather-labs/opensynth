@@ -8,6 +8,11 @@ ref_audio/
 /target/
 **/*.rs.bk
 
+# Android Gradle build & local SDK config
+android/.gradle/
+android/app/build/
+android/local.properties
+
 # OS & editor junk
 .DS_Store
 Thumbs.db
