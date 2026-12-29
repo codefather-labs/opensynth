@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OPENSYNTH — Liquid Glass Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ambient-backdrop" aria-hidden="true"></div>
+
+  <div class="studio-frame">
+    <!-- ROW 1: Clean Frosted Header Bar (matches ui_01_liquid_glass.jpg) -->
+    <header class="top-bar">
+      <div class="brand-group">
+        <svg class="brand-logo" viewBox="0 0 28 24" fill="none">
+          <rect x="2" y="8" width="3.2" height="8" rx="1.6" fill="#5ce1ff" />
+          <rect x="8.2" y="3" width="3.2" height="18" rx="1.6" fill="#7dd3fc" />
+          <rect x="14.4" y="6" width="3.2" height="12" rx="1.6" fill="#c084fc" />
+          <rect x="20.6" y="9" width="3.2" height="6" rx="1.6" fill="#e879f9" />
+        </svg>
+        <span class="brand-title">OPENSYNTH</span>
+      </div>
+
+      <div class="preset-pill">
+        <button id="btn-prev-preset" class="nav-chevron" title="Previous Preset">&#8249;</button>
+        <select id="preset-select" class="preset-select" aria-label="Preset"></select>
+        <button id="btn-next-preset" class="nav-chevron" title="Next Preset">&#8250;</button>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-cables-mode" class="ghost-pill" title="Toggle Cable Visibility">Cables: On</button>
+        <button id="btn-demo-play" class="ghost-pill play-btn" title="Audition Real Rust DSP Audio">&#9654; Audition</button>
+        <div class="ai-status-pill" id="ai-router-pill">
+          <span class="ai-dot"></span>
+          <span>AI Router</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- ROW 2: Hero 50/50 Spectral Wavetable & Parametric Filter Analyzer -->
+    <section class="hero-deck">
+      <div class="hero-panel hero-wavetable">
+        <canvas id="canvas-wavetable" width="760" height="220"></canvas>
+      </div>
+      <div class="hero-panel hero-eq">
+        <canvas id="canvas-filter" width="760" height="220"></canvas>
+      </div>
+    </section>
+
+    <!-- ROW 3: 3-Column Bento Modular Rack with Gutter Fiber-Optic SVG Cables -->
+    <main class="bento-rack" id="rack-viewport">
+      <!-- Column 1: OSCILLATOR 1 + OSCILLATOR 2 -->
+      <div class="rack-col col-osc">
+        <section class="mod-card" id="card-osc1"></section>
+        <section class="mod-card" id="card-osc2"></section>
+      </div>
+
+      <!-- Column 2: FILTER + ADSR ENVELOPE -->
+      <div class="rack-col col-center">
+        <section class="mod-card" id="card-filter"></section>
+        <section class="mod-card" id="card-adsr"></section>
+      </div>
+
+      <!-- Column 3: LFO 1 & 2 + MOD MATRIX + EFFECTS -->
+      <div class="rack-col col-right">
+        <section class="mod-card" id="card-lfo"></section>
+        <section class="mod-card mod-card-compact" id="card-modmatrix"></section>
+        <section class="mod-card mod-card-compact" id="card-effects"></section>
+      </div>
+
+      <!-- Luminous Fiber-Optic SVG Cable Overlay -->
+      <svg class="cable-overlay" id="cable-layer" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <filter id="glow-cyan" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="4" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id="glow-magenta" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="4" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id="glow-gold" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="4" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+        <g id="cables-group"></g>
+      </svg>
+    </main>
+
+    <!-- ROW 4: Luminous Smoked-Glass MicroFreak Capacitive Touch Surface -->
+    <footer class="keyboard-strip">
+      <div class="keyboard-meta">
+        <span class="kb-label">CAPACITIVE MPE TOUCHPLATE</span>
+        <div class="mpe-telemetry">
+          <span>X <b id="mpe-x">0.45</b></span>
+          <span>Y <b id="mpe-y">0.65</b></span>
+          <span>Z <b id="mpe-z">0.72</b></span>
+        </div>
+      </div>
+      <div class="keyboard-stage" id="keyboard-stage">
+        <div class="keys-container" id="keys-container"></div>
+        <canvas id="canvas-touch-fx" class="touch-fx-canvas"></canvas>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

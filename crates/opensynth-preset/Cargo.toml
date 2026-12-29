@@ -1,0 +1,10 @@
+[package]
+name = "opensynth-preset"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+opensynth-core = { path = "../opensynth-core" }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }

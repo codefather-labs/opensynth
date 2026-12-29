@@ -1,0 +1,102 @@
+//! Unit & mocked multi-touch MPE integration tests for Task 6 (journal#15):
+//! Android Native Bridge (`opensynth-android`) & MicroFreak Expressive Touch MVP.
+
+use opensynth_android::{AndroidSynthBridge, TouchCalibration, TouchMapper};
+use opensynth_api::{emit_callback, DebugConfig};
+use opensynth_preset::factory::{microfreak_expressive_pad, minimoog_9k_bass};
+
+#[test]
+fn unit_touch_mapper_x_y_and_capacitive_z_calibration() {
+    let mut mapper = TouchMapper::new(TouchCalibration::default());
+
+    // Light touch at X=0.0 (C3=48), Y=0.2, small contact area (20px)
+    let down = mapper.touch_down(10, 0.0, 0.2, 20.0, 0.1, 0.1);
+    assert_eq!(down.base_note, 48.0);
+    assert_eq!(down.pitch_bend_semitones, 0.0);
+    assert!(down.pressure_z < 0.2, "light touch Z should be low: {}", down.pressure_z);
+
+    // Slide finger right (+6 semitones -> X=0.25), slide up (Y=0.9), press flatter (100px!)
+    let moved = mapper
+        .touch_move(10, 0.25, 0.9, 100.0, 0.85, 0.9)
+        .expect("pointer 10 active");
+    assert!((moved.pitch_bend_semitones - 6.0).abs() < 0.01);
+    assert!((moved.slide_y - 0.9).abs() < 0.001);
+    assert!(
+        moved.pressure_z > 0.55,
+        "flat capacitive press should increase Z significantly: {}",
+        moved.pressure_z
+    );
+
+    assert_eq!(mapper.active_pointer_count(), 1);
+    assert!(mapper.touch_up(10).is_some());
+    assert_eq!(mapper.active_pointer_count(), 0);
+}
+
+#[test]
+fn unit_android_bridge_loads_portable_osynth_presets() {
+    let mut bridge = AndroidSynthBridge::new(48_000.0);
+    let json = minimoog_9k_bass().to_json_pretty().unwrap();
+    let report = bridge
+        .load_preset_json(&json)
+        .expect("Android bridge must load Desktop .osynth preset");
+    assert!(report.compatible);
+    assert_eq!(report.effective_oversampling, 2);
+}
+
+#[test]
+fn integration_three_finger_microfreak_mpe_gesture_sequence() {
+    let mut bridge = AndroidSynthBridge::new(48_000.0);
+    let pad_json = microfreak_expressive_pad().to_json_pretty().unwrap();
+    let report = bridge.load_preset_json(&pad_json).unwrap();
+    assert!(report.compatible);
+
+    // 3 simultaneous fingers touching the capacitive surface (chord + independent slides & pressures)
+    bridge.note_touch_down(1, 0.0, 0.2, 25.0, 0.15, 0.2);
+    bridge.note_touch_down(2, 0.33, 0.5, 45.0, 0.4, 0.4);
+    bridge.note_touch_down(3, 0.5, 0.8, 70.0, 0.6, 0.6);
+    assert_eq!(bridge.active_pointers(), 3);
+    assert_eq!(bridge.active_voices(), 3);
+
+    let mut interleaved = vec![0.0f32; 512 * 2];
+    let mut energy = 0.0f32;
+    let mut max_z = 0.0f32;
+    let mut max_bend = 0.0f32;
+
+    for step in 0..8 {
+        let t = (step as f32) / 7.0;
+        let st1 = bridge
+            .note_touch_move(1, 0.0 + t * 0.12, 0.2 + t * 0.7, 25.0 + t * 80.0, 0.2 + t * 0.7, 0.2 + t * 0.7)
+            .unwrap();
+        let _ = bridge.note_touch_move(2, 0.33 - t * 0.05, 0.5 + t * 0.3, 45.0 + t * 40.0, 0.4, 0.5);
+        let _ = bridge.note_touch_move(3, 0.5 + t * 0.08, 0.8 - t * 0.4, 70.0 + t * 30.0, 0.7, 0.8);
+        max_z = max_z.max(st1.pressure_z);
+        max_bend = max_bend.max(st1.pitch_bend_semitones.abs());
+
+        bridge.render_interleaved_f32(&mut interleaved);
+        for &s in &interleaved {
+            assert!(s.is_finite());
+            energy += s * s;
+        }
+    }
+
+    let rms = (energy / (8.0 * 1024.0)).sqrt();
+    assert!(rms > 0.008, "Expected non-silent Android stereo render, rms={}", rms);
+    assert!(max_z > 0.7, "Expected calibrated Z sweep > 0.7, got {}", max_z);
+    assert!(max_bend > 2.0, "Expected continuous pitch slide > 2 semitones, got {}", max_bend);
+
+    // Release all 3 fingers cleanly
+    bridge.note_touch_up(1);
+    bridge.note_touch_up(2);
+    bridge.note_touch_up(3);
+    assert_eq!(bridge.active_pointers(), 0);
+
+    let dbg = DebugConfig::from_env();
+    emit_callback(
+        &dbg,
+        "t6_android_touch_mpe",
+        &format!(
+            "pointers=3, max_bend={:.2}st, max_z={:.2}, rms={:.4}, tier=AndroidMobile(2x)",
+            max_bend, max_z, rms
+        ),
+    );
+}

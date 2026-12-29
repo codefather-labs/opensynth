@@ -1,0 +1,20 @@
+[package]
+name = "opensynth-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "opensynth_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+opensynth-core = { path = "../opensynth-core" }
+opensynth-preset = { path = "../opensynth-preset" }
+
+[dev-dependencies]
+opensynth-api = { path = "../opensynth-api" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+oboe = "0.6"

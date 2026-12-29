@@ -1,0 +1,15 @@
+# Companion project (separate git repository — never push with opensynth)
+pocket-sampler/
+
+# Local reference audio previews for A/B synth matching (never commit)
+ref_audio/
+
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

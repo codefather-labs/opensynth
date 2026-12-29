@@ -1,0 +1,27 @@
+[package]
+name = "opensynth-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "opensynth_desktop"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "opensynth-standalone"
+path = "src/main.rs"
+
+[dependencies]
+opensynth-core = { path = "../opensynth-core" }
+opensynth-preset = { path = "../opensynth-preset" }
+opensynth-api = { path = "../opensynth-api" }
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["standalone"] }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+rtrb = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+opensynth-android = { path = "../opensynth-android" }
