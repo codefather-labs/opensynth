@@ -558,14 +558,48 @@ class OmniFxStudioView(context: Context) : View(context) {
 
         drawPill(canvas, rectPrevPreset, "<", Color.rgb(200, 208, 220), Color.rgb(28, 31, 38))
         drawPill(canvas, rectNextPreset, ">", Color.rgb(200, 208, 220), Color.rgb(28, 31, 38))
-        val shortPreset = if (presetName.length > 20) presetName.take(19) + "…" else presetName
-        drawPill(
+        drawMarqueePill(
             canvas,
             rectPresetPill,
-            "$shortPreset (${presetIndex + 1}/$presetCount)",
+            "$presetName (${presetIndex + 1}/$presetCount)",
             Color.rgb(238, 242, 248),
             Color.rgb(28, 31, 38),
         )
+    }
+
+    private fun drawMarqueePill(canvas: Canvas, r: RectF, text: String, textCol: Int, bgCol: Int) {
+        pFill.color = bgCol
+        canvas.drawRoundRect(r, dp(6f), dp(6f), pFill)
+        pStroke.color = Color.rgb(46, 49, 56)
+        pStroke.strokeWidth = dp(1f)
+        canvas.drawRoundRect(r, dp(6f), dp(6f), pStroke)
+
+        pText.color = textCol
+        pText.textSize = dp(9.5f)
+        pText.isFakeBoldText = false
+
+        val padX = dp(6f)
+        val innerL = r.left + padX
+        val innerR = r.right - padX
+        val availW = (innerR - innerL).coerceAtLeast(1f)
+        val textW = pText.measureText(text)
+        val baseline = r.centerY() + dp(3.5f)
+
+        canvas.save()
+        canvas.clipRect(innerL, r.top, innerR, r.bottom)
+        if (textW <= availW) {
+            pText.textAlign = Paint.Align.CENTER
+            canvas.drawText(text, r.centerX(), baseline, pText)
+        } else {
+            // Smooth ping-pong marquee with gentle dwell at both ends
+            val overflow = textW - availW
+            val wave = (-cos(animPhase * 0.45f) * 0.5f + 0.5f).coerceIn(0f, 1f)
+            // Ease-in-out plateau at ends so user can read the start & end comfortably
+            val pingPong = ((wave - 0.12f) / 0.76f).coerceIn(0f, 1f)
+            pText.textAlign = Paint.Align.LEFT
+            canvas.drawText(text, innerL - overflow * pingPong, baseline, pText)
+        }
+        canvas.restore()
     }
 
     private fun drawPill(canvas: Canvas, r: RectF, text: String, textCol: Int, bgCol: Int) {
