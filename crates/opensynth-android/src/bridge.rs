@@ -82,13 +82,32 @@ impl AndroidSynthBridge {
     }
 
     fn reload_current_preset(&mut self) -> Result<(), String> {
-        let bp = self
-            .current_preset
-            .to_blueprint()
-            .map_err(|e| e.to_string())?;
-        self.engine
-            .load_patch(&bp)
-            .map_err(|e| format!("{:?}", e))
+        // First try compiling with ALL cables (including experimental Audio->CV, etc.).
+        if let Ok(bp) = self.current_preset.to_blueprint() {
+            if self.engine.load_patch(&bp).is_ok() {
+                return Ok(());
+            }
+        }
+        // If any physically-plugged cable is invalid (cycle, out->out, self-loop, port mismatch),
+        // keep ALL cables physically in `current_preset.cables` (rendered red in UI),
+        // and compile the DSP engine with the maximal valid subset so audio never breaks!
+        let mut safe_preset = self.current_preset.clone();
+        safe_preset.cables.clear();
+        for c in &self.current_preset.cables {
+            safe_preset.cables.push(c.clone());
+            let ok = safe_preset
+                .to_blueprint()
+                .ok()
+                .and_then(|bp| self.engine.load_patch(&bp).ok())
+                .is_some();
+            if !ok {
+                safe_preset.cables.pop();
+            }
+        }
+        if let Ok(bp) = safe_preset.to_blueprint() {
+            let _ = self.engine.load_patch(&bp);
+        }
+        Ok(())
     }
 
     pub fn preset_count(&self) -> usize {

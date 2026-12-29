@@ -69,14 +69,23 @@ class OmniFxStudioView(context: Context) : View(context) {
         val amount: Float,
     )
 
+    data class PortDesc(
+        val id: Int,
+        val name: String,
+        val isOutput: Boolean,
+        val kind: String, // "Audio", "Cv", "Gate"
+    )
+
     data class JackHit(
         val cx: Float,
         val cy: Float,
         val nodeId: Int,
         val portId: Int,
         val isOutput: Boolean,
-        val isAudio: Boolean,
-    )
+        val portKind: String, // "Audio", "Cv", "Gate"
+    ) {
+        val isAudio: Boolean get() = portKind == "Audio"
+    }
 
     data class KnobHit(
         val rect: RectF,
@@ -184,6 +193,7 @@ class OmniFxStudioView(context: Context) : View(context) {
     // Live Synth State & Telemetry
     // ------------------------------------------------------------------------
     private val catalog = LinkedHashMap<String, List<ParamDesc>>()
+    private val portCatalog = LinkedHashMap<String, List<PortDesc>>()
     private val modules = ArrayList<ModuleNode>()
     private val cables = ArrayList<CableConn>()
     private var presetCount = 373
@@ -289,6 +299,7 @@ class OmniFxStudioView(context: Context) : View(context) {
 
     private fun loadCatalogFromRust() {
         catalog.clear()
+        portCatalog.clear()
         runCatching {
             val arr = JSONArray(OpenSynthNative.getModuleCatalogJson())
             for (i in 0 until arr.length()) {
@@ -310,6 +321,21 @@ class OmniFxStudioView(context: Context) : View(context) {
                     )
                 }
                 catalog[kind] = list
+
+                val portArr = obj.optJSONArray("ports") ?: JSONArray()
+                val plist = ArrayList<PortDesc>(portArr.length())
+                for (j in 0 until portArr.length()) {
+                    val po = portArr.getJSONObject(j)
+                    plist.add(
+                        PortDesc(
+                            id = po.getInt("id"),
+                            name = po.getString("name"),
+                            isOutput = po.optString("dir") == "out",
+                            kind = po.optString("kind", "Audio"),
+                        )
+                    )
+                }
+                portCatalog[kind] = plist
             }
         }
     }
@@ -670,17 +696,26 @@ class OmniFxStudioView(context: Context) : View(context) {
                 pText.textAlign = Paint.Align.CENTER
                 canvas.drawText(shortModuleName(mod.kind), tr.centerX(), tr.bottom - dp(7f), pText)
 
-                // Bottom-left IN jack & Bottom-right OUT jack (1:1 RGBA sprites)
+                // Bottom-left real IN jack & Bottom-right real OUT jack from Rust portCatalog (1:1 RGBA sprites)
                 val jSz = dp(12f)
                 val jy = tr.bottom - dp(10f)
                 val jInX = tr.left + dp(10f)
                 val jOutX = tr.right - dp(10f)
-                val inConn = cables.any { it.toNode == mod.id }
-                val outConn = cables.any { it.fromNode == mod.id }
+                val modPorts = portCatalog[mod.kind].orEmpty()
+                val inPort = modPorts.firstOrNull { !it.isOutput && it.kind == "Audio" }
+                    ?: modPorts.firstOrNull { !it.isOutput }
+                val outPort = modPorts.firstOrNull { it.isOutput && it.kind == "Audio" }
+                    ?: modPorts.firstOrNull { it.isOutput }
+                val inPid = inPort?.id ?: 0
+                val outPid = outPort?.id ?: 1
+                val inKind = inPort?.kind ?: "Audio"
+                val outKind = outPort?.kind ?: "Audio"
+                val inConn = cables.any { (it.toNode == mod.id && it.toPort == inPid) || (it.fromNode == mod.id && it.fromPort == inPid) }
+                val outConn = cables.any { (it.fromNode == mod.id && it.fromPort == outPid) || (it.toNode == mod.id && it.toPort == outPid) }
                 drawJack(canvas, jInX, jy, jSz, inConn)
                 drawJack(canvas, jOutX, jy, jSz, outConn)
-                jackHits.add(JackHit(jInX, jy, mod.id, 0, isOutput = false, isAudio = true))
-                jackHits.add(JackHit(jOutX, jy, mod.id, 1, isOutput = true, isAudio = true))
+                jackHits.add(JackHit(jInX, jy, mod.id, inPid, isOutput = false, portKind = inKind))
+                jackHits.add(JackHit(jOutX, jy, mod.id, outPid, isOutput = true, portKind = outKind))
             }
             x += tileW + gap
         }
@@ -1047,8 +1082,8 @@ class OmniFxStudioView(context: Context) : View(context) {
             val envId = modules.firstOrNull { it.kind == "AdsrEnv" }?.id
             drawJack(canvas, jx, lfoY, dp(13f), lfoId != null)
             drawJack(canvas, jx, envY, dp(13f), envId != null)
-            if (lfoId != null) jackHits.add(JackHit(jx, lfoY, lfoId, 3, isOutput = true, isAudio = false))
-            if (envId != null) jackHits.add(JackHit(jx, envY, envId, 5, isOutput = true, isAudio = false))
+            if (lfoId != null) jackHits.add(JackHit(jx, lfoY, lfoId, 3, isOutput = true, portKind = "Cv"))
+            if (envId != null) jackHits.add(JackHit(jx, envY, envId, 5, isOutput = true, portKind = "Cv"))
 
             leftX = lfoBox.right + dp(8f)
         }
@@ -1118,7 +1153,7 @@ class OmniFxStudioView(context: Context) : View(context) {
             val jy = cy - arcR * 0.45f
             val cvConn = cables.any { it.toNode == selMod.id && it.toPort == pd.cvPort }
             drawJack(canvas, jx, jy, dp(12f), cvConn)
-            jackHits.add(JackHit(jx, jy, selMod.id, pd.cvPort, isOutput = false, isAudio = false))
+            jackHits.add(JackHit(jx, jy, selMod.id, pd.cvPort, isOutput = false, portKind = "Cv"))
 
             // Value & pretty label underneath
             val valTxt = when {
@@ -1160,8 +1195,8 @@ class OmniFxStudioView(context: Context) : View(context) {
             r.left + r.width() * 0.82f, r.top + r.height() * 0.84f,
         )
         // Register CV-out jacks
-        jackHits.add(JackHit(rectPitchTrack.centerX(), r.top + r.height() * 0.12f, 1, 0, isOutput = true, isAudio = false))
-        jackHits.add(JackHit(rectModTrack.centerX(), r.top + r.height() * 0.12f, 1, 1, isOutput = true, isAudio = false))
+        jackHits.add(JackHit(rectPitchTrack.centerX(), r.top + r.height() * 0.12f, 1, 0, isOutput = true, portKind = "Cv"))
+        jackHits.add(JackHit(rectModTrack.centerX(), r.top + r.height() * 0.12f, 1, 1, isOutput = true, portKind = "Cv"))
 
         // Glowing cyan PITCH thumb
         val py = rectPitchTrack.centerY() - pitchStrip * (rectPitchTrack.height() * 0.42f)
@@ -1197,7 +1232,7 @@ class OmniFxStudioView(context: Context) : View(context) {
 
         val jx = r.right - dp(12f)
         drawJack(canvas, jx, r.centerY(), dp(13f), true)
-        jackHits.add(JackHit(jx, r.centerY(), 1, if (isPitch) 0 else 1, isOutput = true, isAudio = false))
+        jackHits.add(JackHit(jx, r.centerY(), 1, if (isPitch) 0 else 1, isOutput = true, portKind = "Cv"))
 
         val track = RectF(r.left + dp(40f), r.top + dp(10f), jx - dp(12f), r.bottom - dp(10f))
         if (isPitch) rectPitchTrack.set(track) else rectModTrack.set(track)
@@ -1314,7 +1349,56 @@ class OmniFxStudioView(context: Context) : View(context) {
 
     // ------------------------------------------------------------------------
     // Universal Any-to-Any Translucent Glowing Bézier Patch Cables Overlay
+    // Valid cables glow cyan (Audio) or amber (CV); invalid/cyclic/nonsensical cables
+    // glow bright RED both while hovering BEFORE drop AND permanently once plugged in!
     // ------------------------------------------------------------------------
+    private fun canSignalConnect(fromKind: String, toKind: String): Boolean = when {
+        fromKind == "Audio" && toKind == "Audio" -> true
+        fromKind == "Audio" && toKind == "Cv" -> true
+        fromKind == "Cv" && toKind == "Cv" -> true
+        fromKind == "Gate" && toKind == "Gate" -> true
+        fromKind == "Gate" && toKind == "Cv" -> true
+        else -> false
+    }
+
+    private fun wouldCreateCycle(fromNode: Int, toNode: Int, ignoreCable: CableConn? = null): Boolean {
+        if (fromNode == toNode) return true
+        // BFS from toNode along existing valid outgoing cables: if we can reach fromNode, adding fromNode->toNode creates a cycle!
+        val visited = HashSet<Int>()
+        val queue = ArrayDeque<Int>()
+        queue.add(toNode)
+        visited.add(toNode)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            for (c in cables) {
+                if (c === ignoreCable) continue
+                if (c.fromNode == cur && c.toNode !in visited) {
+                    if (c.toNode == fromNode) return true
+                    visited.add(c.toNode)
+                    queue.add(c.toNode)
+                }
+            }
+        }
+        return false
+    }
+
+    private fun cableInvalidReason(from: JackHit, to: JackHit, ignoreCable: CableConn? = null): String? {
+        if (!from.isOutput && !to.isOutput) return "Input -> Input: no signal source"
+        if (from.isOutput && to.isOutput) return "Output -> Output: no signal sink"
+        if (!from.isOutput && to.isOutput) return "Reversed direction (In -> Out)"
+        if (from.nodeId == to.nodeId) return "Self-loop: same module"
+        if (!canSignalConnect(from.portKind, to.portKind)) {
+            return "Incompatible signal (${from.portKind} -> ${to.portKind})"
+        }
+        if (wouldCreateCycle(from.nodeId, to.nodeId, ignoreCable)) {
+            return "Feedback cycle: bypassed in DSP"
+        }
+        return null
+    }
+
+    private fun isJackPairValid(from: JackHit, to: JackHit, ignoreCable: CableConn? = null): Boolean =
+        cableInvalidReason(from, to, ignoreCable) == null
+
     private fun drawPatchCablesOverlay(canvas: Canvas) {
         val byPort = HashMap<Pair<Int, Int>, JackHit>()
         for (j in jackHits) {
@@ -1323,16 +1407,32 @@ class OmniFxStudioView(context: Context) : View(context) {
         for (c in cables) {
             val j0 = byPort[c.fromNode to c.fromPort]
                 ?: jackHits.firstOrNull { it.nodeId == c.fromNode && it.isOutput }
+                ?: jackHits.firstOrNull { it.nodeId == c.fromNode }
             val j1 = byPort[c.toNode to c.toPort]
                 ?: jackHits.firstOrNull { it.nodeId == c.toNode && !it.isOutput }
+                ?: jackHits.firstOrNull { it.nodeId == c.toNode }
             if (j0 != null && j1 != null) {
-                val col = if (j0.isAudio) Color.rgb(56, 189, 248) else Color.rgb(245, 158, 11)
+                val valid = isJackPairValid(j0, j1, ignoreCable = c)
+                val col = when {
+                    !valid -> Color.rgb(239, 68, 68) // Glowing RED for invalid/cyclic/experimental patch!
+                    j0.isAudio -> Color.rgb(56, 189, 248)
+                    else -> Color.rgb(245, 158, 11)
+                }
                 drawGlowingCable(canvas, j0.cx, j0.cy, j1.cx, j1.cy, col)
             }
         }
         val from = draggingCableFrom
         if (from != null) {
-            val col = if (from.isAudio) Color.rgb(56, 189, 248) else Color.rgb(245, 158, 11)
+            // Check if currently hovering over ANY target jack — preview RED immediately before drop if invalid!
+            val hoverTarget = jackHits.firstOrNull {
+                !(it.nodeId == from.nodeId && it.portId == from.portId) &&
+                    hypot(draggingCableX - it.cx, draggingCableY - it.cy) <= dp(22f)
+            }
+            val col = when {
+                hoverTarget != null && !isJackPairValid(from, hoverTarget) -> Color.rgb(239, 68, 68)
+                from.isAudio -> Color.rgb(56, 189, 248)
+                else -> Color.rgb(245, 158, 11)
+            }
             drawGlowingCable(canvas, from.cx, from.cy, draggingCableX, draggingCableY, col)
         }
     }
@@ -1637,11 +1737,13 @@ class OmniFxStudioView(context: Context) : View(context) {
                     if (pid == cablePointerId) {
                         val from = draggingCableFrom
                         if (from != null) {
-                            val hitIn = jackHits.firstOrNull {
-                                !it.isOutput && it.nodeId != from.nodeId && hypot(x - it.cx, y - it.cy) <= dp(18f)
+                            // Allow plugging into ANY jack physically (even invalid/cyclic/out->out -> glows RED!)
+                            val hitAny = jackHits.firstOrNull {
+                                !(it.nodeId == from.nodeId && it.portId == from.portId) &&
+                                    hypot(x - it.cx, y - it.cy) <= dp(22f)
                             }
-                            if (hitIn != null) {
-                                OpenSynthNative.connectCable(from.nodeId, from.portId, hitIn.nodeId, hitIn.portId, 1.0f)
+                            if (hitAny != null) {
+                                OpenSynthNative.connectCable(from.nodeId, from.portId, hitAny.nodeId, hitAny.portId, 1.0f)
                                 refreshPresetFromRust()
                             }
                         }
