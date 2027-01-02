@@ -243,17 +243,31 @@ fn integration_ai_router_t1_full_28_module_coverage_and_batch() {
     assert_eq!(st_cat, 200);
     let cat_txt = String::from_utf8_lossy(&cat_bytes);
     assert!(cat_txt.contains("HarmonicExciter"));
+    assert!(cat_txt.contains("TubeSaturator8x"));
+    assert!(cat_txt.contains("ModalResonator"));
     assert!(cat_txt.contains("master_reverb_mix"));
+    assert!(cat_txt.contains("\"oversampling\""));
     let cat_val: serde_json::Value = serde_json::from_slice(&cat_bytes).unwrap();
     let mod_count = cat_val["modules"].as_array().unwrap().len();
     assert_eq!(mod_count, opensynth_core::ALL_MODULE_KINDS.len());
-    assert_eq!(mod_count, 28);
+    assert_eq!(mod_count, 30);
 
-    // 2. Verify /api/v1/presets returns all 372 factory presets
+    // 1b. Verify live oversampling switch to 8x (384 kHz) via AI Router
+    let (st_os, os_bytes) = http_call(
+        srv.addr,
+        "POST",
+        "/api/v1/command",
+        None,
+        Some(r#"{"cmd":"SetOversampling","factor":8}"#),
+    );
+    assert_eq!(st_os, 200);
+    assert!(String::from_utf8_lossy(&os_bytes).contains("384000 Hz"));
+
+    // 2. Verify /api/v1/presets returns all 381 factory presets
     let (st_pre, pre_bytes) = http_call(srv.addr, "GET", "/api/v1/presets", None, None);
     assert_eq!(st_pre, 200);
     let pre_val: serde_json::Value = serde_json::from_slice(&pre_bytes).unwrap();
-    assert!(pre_val["presets"].as_array().unwrap().len() >= 372);
+    assert!(pre_val["presets"].as_array().unwrap().len() >= 381);
 
     // 3. Build a custom true-stereo patch with HarmonicExciter + MasterHallReverb via single Batch + SetParamByName!
     let batch_json = r#"{

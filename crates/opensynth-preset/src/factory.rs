@@ -23,6 +23,7 @@ pub fn factory_presets() -> Vec<Preset> {
     all.extend(crate::library::expanded_library_presets());
     all.extend(crate::m4_presets::m4_effector_presets());
     all.extend(crate::legends::legendary_presets());
+    all.extend(crate::unleashed::unleashed_stage_a_presets());
     all
 }
 

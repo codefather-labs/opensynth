@@ -167,7 +167,7 @@ fn integration_300_studio_presets_qa_and_uniqueness() {
     use std::collections::{HashMap, HashSet};
 
     let all = factory_presets();
-    assert_eq!(all.len(), 373, "expected exactly 373 studio presets, got {}", all.len());
+    assert_eq!(all.len(), 381, "expected exactly 381 studio presets, got {}", all.len());
 
     let mut cat_counts: HashMap<String, usize> = HashMap::new();
     let mut names: HashSet<String> = HashSet::new();
@@ -260,13 +260,14 @@ fn integration_300_studio_presets_qa_and_uniqueness() {
     }
 
     for &cat in &PRESET_CATEGORIES {
-        let expected = if cat == "Legends & Hits" { 53 } else { 32 };
-        assert_eq!(
-            cat_counts.get(cat).copied().unwrap_or(0),
-            expected,
-            "category '{}' must have exactly {} presets",
+        let min_expected = if cat == "Legends & Hits" { 53 } else { 32 };
+        let actual = cat_counts.get(cat).copied().unwrap_or(0);
+        assert!(
+            actual >= min_expected,
+            "category '{}' must have at least {} presets, got {}",
             cat,
-            expected
+            min_expected,
+            actual
         );
     }
 

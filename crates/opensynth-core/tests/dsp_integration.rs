@@ -164,11 +164,10 @@ fn unit_extreme_inputs_no_nan_or_inf() {
         assert!(s.is_finite(), "FmOsc produced non-finite sample: {}", s);
     }
 
-    let mut wf = OverdriveWavefolder {
-        drive: 10.0,
-        fold: 1.0,
-        mix: 1.0,
-    };
+    let mut wf = OverdriveWavefolder::default();
+    wf.drive = 10.0;
+    wf.fold = 1.0;
+    wf.mix = 1.0;
     wf.process(&ctx, &inputs, &mut outputs);
     for &s in &outputs.port(PortId(3))[..128] {
         assert!(s.is_finite(), "Wavefolder produced non-finite sample: {}", s);

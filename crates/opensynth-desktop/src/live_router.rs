@@ -18,6 +18,7 @@ use crate::theme::ThemeKind;
 #[derive(Debug, Clone, Serialize)]
 pub struct LiveStateSnapshot {
     pub theme: String,
+    pub oversampling: u8,
     pub master_reverb: [f32; 3],
     pub preset: Preset,
 }
@@ -78,6 +79,9 @@ pub enum LiveUiEvent {
         mix: f32,
         decay: f32,
         damping: f32,
+    },
+    SetOversampling {
+        factor: u8,
     },
     SetMacro {
         index: usize,

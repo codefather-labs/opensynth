@@ -309,13 +309,13 @@ fn integration_m3_preset_browser_macros_and_pipeline() {
         Arc::new(Mutex::new(prod)),
     );
 
-    // 1. Preset Browser filtering across all 373 studio presets (including 53 Legends & Hits)
-    assert_eq!(ui.preset_bank.len(), 373);
-    assert_eq!(ui.filtered_preset_indices().len(), 373);
+    // 1. Preset Browser filtering across all 381 studio presets (including 53 Legends & Hits + 8 Unleashed)
+    assert_eq!(ui.preset_bank.len(), 381);
+    assert_eq!(ui.filtered_preset_indices().len(), 381);
     ui.browser_category = Some("Legends & Hits".into());
     assert_eq!(ui.filtered_preset_indices().len(), 53);
     ui.browser_category = Some("Bass & Sub".into());
-    assert_eq!(ui.filtered_preset_indices().len(), 32);
+    assert_eq!(ui.filtered_preset_indices().len(), 33);
     ui.browser_search = "808".into();
     let hits_808 = ui.filtered_preset_indices();
     assert!(!hits_808.is_empty(), "expected 808 presets in Bass & Sub");
@@ -473,7 +473,7 @@ fn integration_oobe_t3_default_stereo_reverb_and_harmonics() {
 fn unit_omnifx_t1_raster_atlas_rgba_alpha_and_dimensions() {
     use opensynth_desktop::ui_assets::{decode_png_color_image, ALL_EMBEDDED_SPRITES};
 
-    assert_eq!(ALL_EMBEDDED_SPRITES.len(), 18, "expected 18 embedded RGBA PNG sprites");
+    assert_eq!(ALL_EMBEDDED_SPRITES.len(), 24, "expected 24 embedded RGBA PNG sprites");
     let mut transparent_count = 0usize;
     let mut total_bytes = 0usize;
 
@@ -499,8 +499,8 @@ fn unit_omnifx_t1_raster_atlas_rgba_alpha_and_dimensions() {
     }
 
     assert_eq!(
-        transparent_count, 18,
-        "all 18 sprites must have transparent alpha channel pixels"
+        transparent_count, 24,
+        "all 24 sprites must have transparent alpha channel pixels"
     );
 
     let dbg = DebugConfig::from_env();
@@ -529,7 +529,7 @@ fn integration_omnifx_t2_hybrid_ui_pitch_mod_cables_and_skins() {
     // 1. Default flagship skin is OmniFxObsidian and all 7 skins remain switchable
     assert_eq!(ui.theme, ThemeKind::OmniFxObsidian);
     assert_eq!(ThemeKind::ALL.len(), 7);
-    assert_eq!(ui.preset_bank.len(), 373);
+    assert_eq!(ui.preset_bank.len(), 381);
 
     // 2. Interactive capacitive PITCH & MOD touch strips push expression updates lock-free to audio
     ui.push_cmd(AudioCommand::NoteOn {

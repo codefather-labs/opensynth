@@ -6,6 +6,7 @@
 
 use core::f32::consts::TAU;
 
+use crate::dsp::oversample::{sanitize_oversampling, PerVoiceOversampler};
 use crate::module::{DspModule, PortBuffers, ProcessContext};
 use crate::port::{ParamDescriptor, ParamId, PortDescriptor, PortDirection, PortId, PortKind};
 
@@ -151,6 +152,7 @@ pub static OVERDRIVE_WAVEFOLDER_PARAMS: &[ParamDescriptor] = &[
 
 #[derive(Debug, Clone)]
 pub struct OverdriveWavefolder {
+    os: PerVoiceOversampler,
     pub drive: f32,
     pub fold: f32,
     pub mix: f32,
@@ -159,6 +161,7 @@ pub struct OverdriveWavefolder {
 impl Default for OverdriveWavefolder {
     fn default() -> Self {
         Self {
+            os: PerVoiceOversampler::default(),
             drive: 2.0,
             fold: 0.3,
             mix: 1.0,
@@ -176,24 +179,30 @@ impl DspModule for OverdriveWavefolder {
         }
     }
 
-    fn reset(&mut self) {}
+    fn reset(&mut self) {
+        self.os.reset();
+    }
 
     fn process(&mut self, ctx: &ProcessContext, inputs: &PortBuffers, outputs: &mut PortBuffers) {
         let len = ctx.block_size;
+        let os = sanitize_oversampling(ctx.oversampling);
         let ain = inputs.port(PortId(0));
         let drv_cv = inputs.port(PortId(1));
         let fld_cv = inputs.port(PortId(2));
         let out = outputs.port_mut(PortId(3));
+        let mix = self.mix;
 
         for i in 0..len {
             let x = ain[i];
             let drive = (self.drive + drv_cv[i] * 4.0).clamp(1.0, 14.0);
             let fold = (self.fold + fld_cv[i]).clamp(0.0, 1.0);
 
-            let sat = libm::tanhf(x * drive + 0.08 * x * x);
-            let folded = libm::sinf(x * drive * (1.0 + fold * 3.5));
-            let wet = sat * (1.0 - fold) + folded * fold;
-            out[i] = x * (1.0 - self.mix) + wet * self.mix;
+            let wet = self.os.process_sample(x, os, |u| {
+                let sat = libm::tanhf(u * drive + 0.08 * u * u);
+                let folded = libm::sinf(u * drive * (1.0 + fold * 3.5));
+                sat * (1.0 - fold) + folded * fold
+            });
+            out[i] = x * (1.0 - mix) + wet * mix;
         }
     }
 }

@@ -104,13 +104,13 @@ fn integration_three_finger_microfreak_mpe_gesture_sequence() {
 #[test]
 fn integration_android_full_bridge_373_presets_28_modules_scope_and_cables() {
     let mut bridge = AndroidSynthBridge::new(48_000.0);
-    assert_eq!(bridge.preset_count(), 373);
+    assert_eq!(bridge.preset_count(), 381);
     assert!(!bridge.preset_name(0).is_empty());
 
-    // Verify all 28 modules present in catalog JSON
+    // Verify all 30 modules present in catalog JSON
     let cat_json = AndroidSynthBridge::module_catalog_json();
     let catalog: serde_json::Value = serde_json::from_str(&cat_json).unwrap();
-    assert_eq!(catalog.as_array().unwrap().len(), 28);
+    assert_eq!(catalog.as_array().unwrap().len(), 30);
 
     // Hold a MIDI note, render audio, switch preset, verify held note survives & scope ring fills!
     bridge.note_on_midi(1, 53.0, 0.9);

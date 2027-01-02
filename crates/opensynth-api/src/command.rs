@@ -80,6 +80,9 @@ pub enum GraphCommand {
         decay: f32,
         damping: f32,
     },
+    SetOversampling {
+        factor: u8,
+    },
     SetMetadata {
         name: Option<String>,
         category: Option<String>,
@@ -209,6 +212,7 @@ impl CommandProcessor {
             CatalogParam { id: 1, name: "master_reverb_mix".into(), min: 0.0, max: 0.85, default: 0.24, cv_input_port: 0 },
             CatalogParam { id: 2, name: "master_reverb_decay".into(), min: 0.0, max: 0.96, default: 0.84, cv_input_port: 0 },
             CatalogParam { id: 3, name: "master_reverb_damping".into(), min: 0.0, max: 0.95, default: 0.34, cv_input_port: 0 },
+            CatalogParam { id: 4, name: "oversampling".into(), min: 1.0, max: 8.0, default: 8.0, cv_input_port: 0 },
         ]
     }
 
@@ -497,6 +501,18 @@ impl CommandProcessor {
                     message: format!(
                         "set master_reverb mix={:.2} decay={:.2} damping={:.2}",
                         self.master_reverb.0, self.master_reverb.1, self.master_reverb.2
+                    ),
+                    validation: None,
+                }
+            }
+            GraphCommand::SetOversampling { factor } => {
+                let updated = self.engine.profile().with_oversampling(factor);
+                self.engine.set_profile(updated);
+                CommandResponse::Ok {
+                    message: format!(
+                        "set oversampling={}x ({:.0} Hz)",
+                        updated.oversampling,
+                        updated.sample_rate * (updated.oversampling as f32)
                     ),
                     validation: None,
                 }

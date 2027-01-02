@@ -2224,3 +2224,246 @@ pub fn paint_microfreak_keyboard_raster(
         painter.circle_filled(Pos2::new(px, py), 5.0, Color32::from_rgb(255, 230, 150));
     }
 }
+
+/// Interactive OmniFX Unleashed Stage A `ModalResonator` card overlay:
+/// Live 24-bar emerald-cyan eigenfrequency spectrum (directly from `opensynth_core::dsp::modal_mode_spectrum`)
+/// + 4 clickable Nano Banana RGBA physical-body buttons (`STRING`, `AIR COL`, `MEMBRANE`, `SOLID`).
+pub fn paint_modal_resonator_stage(
+    ui: &mut Ui,
+    rect: Rect,
+    body_type: u8,
+    material: f32,
+    brightness: f32,
+    position: f32,
+    atlas: Option<&crate::ui_assets::UiRasterAtlas>,
+    tokens: &ThemeTokens,
+) -> Option<u8> {
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 8.0, Color32::from_rgb(16, 20, 26));
+    painter.rect_stroke(
+        rect,
+        8.0,
+        Stroke::new(1.2_f32, Color32::from_rgb(31, 209, 165)),
+        egui::StrokeKind::Inside,
+    );
+
+    // Header
+    painter.text(
+        Pos2::new(rect.left() + 12.0, rect.top() + 14.0),
+        egui::Align2::LEFT_CENTER,
+        "MODAL RESONATOR  •  24-MODE MULTI-PHYSICS",
+        egui::FontId::proportional(11.0),
+        Color32::from_rgb(31, 209, 165),
+    );
+
+    // Live 24-bar eigenfrequency spectrum directly from core DSP
+    let spec = opensynth_core::dsp::modal_mode_spectrum(body_type, material, brightness, position);
+    let plot = Rect::from_min_max(
+        Pos2::new(rect.left() + 12.0, rect.top() + 28.0),
+        Pos2::new(rect.right() - 12.0, rect.bottom() - 48.0),
+    );
+    painter.rect_filled(plot, 5.0, Color32::from_rgb(12, 15, 20));
+    let n = spec.len();
+    let step = plot.width() / (n as f32);
+    let bar_w = (step * 0.68).max(3.0);
+    for (k, &amp) in spec.iter().enumerate() {
+        let bx = plot.left() + (k as f32) * step + (step - bar_w) * 0.5;
+        let bh = (plot.height() - 8.0) * amp.clamp(0.05, 1.0);
+        let br = Rect::from_min_max(
+            Pos2::new(bx, plot.bottom() - 4.0 - bh),
+            Pos2::new(bx + bar_w, plot.bottom() - 4.0),
+        );
+        let t = (k as f32) / (n as f32);
+        let col = Color32::from_rgb(
+            (31.0 + t * 25.0) as u8,
+            (209.0 - t * 20.0) as u8,
+            (165.0 + t * 83.0) as u8,
+        );
+        painter.rect_filled(br, 2.0, col);
+    }
+
+    // 4 Clickable Physical Body Selector Buttons with Nano Banana RGBA icons
+    let labels = ["STRING", "AIR COL", "MEMBRANE", "SOLID"];
+    let mut clicked_body: Option<u8> = None;
+    let btn_y = rect.bottom() - 40.0;
+    let btn_h = 30.0_f32;
+    let gap = 8.0_f32;
+    let total_w = rect.width() - 24.0;
+    let btn_w = (total_w - 3.0 * gap) / 4.0;
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    for (idx, lbl) in labels.iter().enumerate() {
+        let bx = rect.left() + 12.0 + (idx as f32) * (btn_w + gap);
+        let b_rect = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::new(btn_w, btn_h));
+        let active = body_type as usize == idx;
+        let resp = ui.interact(
+            b_rect,
+            ui.id().with(("modal_body_btn", idx)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            clicked_body = Some(idx as u8);
+        }
+        let fill = if active {
+            Color32::from_rgba_unmultiplied(31, 209, 165, 42)
+        } else if resp.hovered() {
+            Color32::from_rgb(30, 36, 46)
+        } else {
+            Color32::from_rgb(20, 24, 31)
+        };
+        let border = if active {
+            Color32::from_rgb(31, 209, 165)
+        } else {
+            tokens.card_border
+        };
+        painter.rect_filled(b_rect, 5.0, fill);
+        painter.rect_stroke(b_rect, 5.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+
+        let mut text_x = b_rect.center().x;
+        if let Some(a) = atlas {
+            let icon_s = 20.0_f32;
+            let ir = Rect::from_min_size(
+                Pos2::new(b_rect.left() + 6.0, b_rect.center().y - icon_s * 0.5),
+                Vec2::splat(icon_s),
+            );
+            painter.image(a.icon_for_modal_body(idx).id(), ir, uv, Color32::WHITE);
+            text_x = ir.right() + (b_rect.right() - ir.right()) * 0.5;
+        }
+        painter.text(
+            Pos2::new(text_x, b_rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            *lbl,
+            egui::FontId::proportional(9.5),
+            if active {
+                Color32::from_rgb(31, 209, 165)
+            } else {
+                tokens.text_primary
+            },
+        );
+    }
+
+    clicked_body
+}
+
+/// Interactive OmniFX Unleashed Stage A `TubeSaturator8x` card overlay:
+/// Live amber nonlinear transfer S-curve (`opensynth_core::dsp::tube_saturator_transfer`),
+/// `{48*os} kHz` oversampling badge, and 4 clickable topology pills (`TUBE`, `TRANS`, `TAPE`, `FOLD`).
+pub fn paint_tube8x_stage(
+    ui: &mut Ui,
+    rect: Rect,
+    drive: f32,
+    bias: f32,
+    topology: u8,
+    oversampling: u8,
+    tokens: &ThemeTokens,
+) -> Option<u8> {
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 8.0, Color32::from_rgb(18, 20, 26));
+    painter.rect_stroke(
+        rect,
+        8.0,
+        Stroke::new(1.2_f32, Color32::from_rgb(245, 158, 11)),
+        egui::StrokeKind::Inside,
+    );
+
+    // Header + Oversampling kHz badge
+    painter.text(
+        Pos2::new(rect.left() + 12.0, rect.top() + 14.0),
+        egui::Align2::LEFT_CENTER,
+        "TUBE SAT 8x  •  PER-VOICE NONLINEAR CORE",
+        egui::FontId::proportional(11.0),
+        Color32::from_rgb(245, 158, 11),
+    );
+    let khz = 48u32 * (oversampling.max(1) as u32);
+    let badge = Rect::from_min_size(Pos2::new(rect.right() - 78.0, rect.top() + 5.0), Vec2::new(66.0, 18.0));
+    painter.rect_filled(badge, 4.0, Color32::from_rgba_unmultiplied(245, 158, 11, 35));
+    painter.rect_stroke(badge, 4.0, Stroke::new(1.0_f32, Color32::from_rgb(245, 158, 11)), egui::StrokeKind::Inside);
+    painter.text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        format!("{khz} kHz"),
+        egui::FontId::monospace(9.5),
+        Color32::from_rgb(251, 191, 36),
+    );
+
+    // Live nonlinear S-curve directly from core DSP
+    let plot = Rect::from_min_max(
+        Pos2::new(rect.left() + 12.0, rect.top() + 28.0),
+        Pos2::new(rect.right() - 12.0, rect.bottom() - 48.0),
+    );
+    painter.rect_filled(plot, 5.0, Color32::from_rgb(12, 14, 19));
+    painter.line_segment(
+        [Pos2::new(plot.left(), plot.center().y), Pos2::new(plot.right(), plot.center().y)],
+        Stroke::new(0.8_f32, Color32::from_rgb(40, 46, 56)),
+    );
+    painter.line_segment(
+        [Pos2::new(plot.center().x, plot.top()), Pos2::new(plot.center().x, plot.bottom())],
+        Stroke::new(0.8_f32, Color32::from_rgb(40, 46, 56)),
+    );
+
+    let steps = 72usize;
+    let mut pts = Vec::with_capacity(steps);
+    for i in 0..steps {
+        let nx = (i as f32) / ((steps - 1) as f32);
+        let x = nx * 2.0 - 1.0;
+        let y = opensynth_core::dsp::tube_saturator_transfer(x, drive, bias, topology).clamp(-1.1, 1.1);
+        let px = plot.left() + nx * plot.width();
+        let py = plot.center().y - y * (plot.height() * 0.42);
+        pts.push(Pos2::new(px, py));
+    }
+    painter.add(egui::Shape::line(
+        pts.clone(),
+        Stroke::new(5.0_f32, Color32::from_rgba_unmultiplied(245, 158, 11, 55)),
+    ));
+    painter.add(egui::Shape::line(
+        pts,
+        Stroke::new(2.0_f32, Color32::from_rgb(251, 191, 36)),
+    ));
+
+    // 4 Clickable Topology Pills
+    let labels = ["TUBE", "TRANS", "TAPE", "FOLD"];
+    let mut clicked_topo: Option<u8> = None;
+    let btn_y = rect.bottom() - 40.0;
+    let btn_h = 28.0_f32;
+    let gap = 8.0_f32;
+    let btn_w = (rect.width() - 24.0 - 3.0 * gap) / 4.0;
+    for (idx, lbl) in labels.iter().enumerate() {
+        let bx = rect.left() + 12.0 + (idx as f32) * (btn_w + gap);
+        let b_rect = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::new(btn_w, btn_h));
+        let active = topology as usize == idx;
+        let resp = ui.interact(
+            b_rect,
+            ui.id().with(("tube8x_topo_btn", idx)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            clicked_topo = Some(idx as u8);
+        }
+        let fill = if active {
+            Color32::from_rgb(245, 158, 11)
+        } else if resp.hovered() {
+            Color32::from_rgb(32, 36, 44)
+        } else {
+            Color32::from_rgb(22, 25, 32)
+        };
+        painter.rect_filled(b_rect, 5.0, fill);
+        painter.rect_stroke(
+            b_rect,
+            5.0,
+            Stroke::new(1.0_f32, if active { Color32::from_rgb(251, 191, 36) } else { tokens.card_border }),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            b_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            *lbl,
+            egui::FontId::proportional(10.0),
+            if active {
+                Color32::from_rgb(16, 18, 22)
+            } else {
+                tokens.text_primary
+            },
+        );
+    }
+
+    clicked_topo
+}

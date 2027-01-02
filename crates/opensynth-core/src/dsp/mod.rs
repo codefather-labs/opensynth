@@ -5,13 +5,19 @@ pub mod effectors;
 pub mod filter;
 pub mod fx;
 pub mod master_fx;
+pub mod modal;
 pub mod modulators;
 pub mod osc;
+pub mod oversample;
 
 use crate::module::{DspModule, PortBuffers, ProcessContext};
 use crate::port::{ParamDescriptor, ParamId, PortDescriptor};
 
 pub use master_fx::MasterHallReverb;
+pub use modal::{
+    modal_mode_params, modal_mode_spectrum, ModalResonator, MAX_MODAL_MODES,
+    MODAL_RESONATOR_PARAMS, MODAL_RESONATOR_PORTS,
+};
 
 pub use analog::{
     AnalogPhaser, CombFilter, RingMod, SampleAndHold, ANALOG_PHASER_PARAMS, ANALOG_PHASER_PORTS,
@@ -43,6 +49,10 @@ pub use osc::{
     AnalogOsc, FmOsc, SupersawOsc, WavetableOsc, ANALOG_OSC_PARAMS, ANALOG_OSC_PORTS,
     FM_OSC_PARAMS, FM_OSC_PORTS, SUPERSAW_OSC_PARAMS, SUPERSAW_OSC_PORTS, WAVETABLE_OSC_PARAMS,
     WAVETABLE_OSC_PORTS,
+};
+pub use oversample::{
+    sanitize_oversampling, tube_saturator_transfer, PerVoiceOversampler, TubeSaturator8x,
+    TUBE_SATURATOR_8X_PARAMS, TUBE_SATURATOR_8X_PORTS,
 };
 
 /// Discriminant for every built-in modular synth component.
@@ -77,6 +87,8 @@ pub enum ModuleKind {
     StereoEqTilt = 25,
     TremoloAutoPan = 26,
     HarmonicExciter = 27,
+    TubeSaturator8x = 28,
+    ModalResonator = 29,
 }
 
 pub const ALL_MODULE_KINDS: &[ModuleKind] = &[
@@ -84,6 +96,7 @@ pub const ALL_MODULE_KINDS: &[ModuleKind] = &[
     ModuleKind::WavetableOsc,
     ModuleKind::SupersawOsc,
     ModuleKind::FmOsc,
+    ModuleKind::ModalResonator,
     ModuleKind::MoogLadderFilter,
     ModuleKind::SvfFilter,
     ModuleKind::CombFilter,
@@ -98,6 +111,7 @@ pub const ALL_MODULE_KINDS: &[ModuleKind] = &[
     ModuleKind::AnalogPhaser,
     ModuleKind::BbdChorus,
     ModuleKind::OverdriveWavefolder,
+    ModuleKind::TubeSaturator8x,
     ModuleKind::TapeSatComp,
     ModuleKind::HarmonicExciter,
     ModuleKind::LoFiCrusher,
@@ -140,6 +154,8 @@ impl ModuleKind {
             ModuleKind::StereoEqTilt => "StereoEqTilt",
             ModuleKind::TremoloAutoPan => "TremoloAutoPan",
             ModuleKind::HarmonicExciter => "HarmonicExciter",
+            ModuleKind::TubeSaturator8x => "TubeSaturator8x",
+            ModuleKind::ModalResonator => "ModalResonator",
             ModuleKind::OutputSink => "OutputSink",
         }
     }
@@ -173,6 +189,8 @@ impl ModuleKind {
             "StereoEqTilt" => Some(ModuleKind::StereoEqTilt),
             "TremoloAutoPan" => Some(ModuleKind::TremoloAutoPan),
             "HarmonicExciter" => Some(ModuleKind::HarmonicExciter),
+            "TubeSaturator8x" => Some(ModuleKind::TubeSaturator8x),
+            "ModalResonator" => Some(ModuleKind::ModalResonator),
             "OutputSink" => Some(ModuleKind::OutputSink),
             _ => None,
         }
@@ -207,6 +225,8 @@ impl ModuleKind {
             ModuleKind::StereoEqTilt => STEREO_EQ_TILT_PORTS,
             ModuleKind::TremoloAutoPan => TREMOLO_AUTOPAN_PORTS,
             ModuleKind::HarmonicExciter => HARMONIC_EXCITER_PORTS,
+            ModuleKind::TubeSaturator8x => TUBE_SATURATOR_8X_PORTS,
+            ModuleKind::ModalResonator => MODAL_RESONATOR_PORTS,
             ModuleKind::OutputSink => OUTPUT_SINK_PORTS,
         }
     }
@@ -240,6 +260,8 @@ impl ModuleKind {
             ModuleKind::StereoEqTilt => STEREO_EQ_TILT_PARAMS,
             ModuleKind::TremoloAutoPan => TREMOLO_AUTOPAN_PARAMS,
             ModuleKind::HarmonicExciter => HARMONIC_EXCITER_PARAMS,
+            ModuleKind::TubeSaturator8x => TUBE_SATURATOR_8X_PARAMS,
+            ModuleKind::ModalResonator => MODAL_RESONATOR_PARAMS,
             ModuleKind::OutputSink => OUTPUT_SINK_PARAMS,
         }
     }
@@ -273,6 +295,8 @@ impl ModuleKind {
             ModuleKind::StereoEqTilt => SynthModule::StereoEqTilt(StereoEqTilt::default()),
             ModuleKind::TremoloAutoPan => SynthModule::TremoloAutoPan(TremoloAutoPan::default()),
             ModuleKind::HarmonicExciter => SynthModule::HarmonicExciter(HarmonicExciter::default()),
+            ModuleKind::TubeSaturator8x => SynthModule::TubeSaturator8x(TubeSaturator8x::default()),
+            ModuleKind::ModalResonator => SynthModule::ModalResonator(ModalResonator::default()),
             ModuleKind::OutputSink => SynthModule::OutputSink(OutputSink::default()),
         }
     }
@@ -308,6 +332,8 @@ pub enum SynthModule {
     StereoEqTilt(StereoEqTilt),
     TremoloAutoPan(TremoloAutoPan),
     HarmonicExciter(HarmonicExciter),
+    TubeSaturator8x(TubeSaturator8x),
+    ModalResonator(ModalResonator),
     OutputSink(OutputSink),
 }
 
@@ -341,6 +367,8 @@ impl SynthModule {
             SynthModule::StereoEqTilt(_) => ModuleKind::StereoEqTilt,
             SynthModule::TremoloAutoPan(_) => ModuleKind::TremoloAutoPan,
             SynthModule::HarmonicExciter(_) => ModuleKind::HarmonicExciter,
+            SynthModule::TubeSaturator8x(_) => ModuleKind::TubeSaturator8x,
+            SynthModule::ModalResonator(_) => ModuleKind::ModalResonator,
             SynthModule::OutputSink(_) => ModuleKind::OutputSink,
         }
     }
@@ -376,6 +404,8 @@ impl DspModule for SynthModule {
             SynthModule::StereoEqTilt(m) => m.set_param(param, value),
             SynthModule::TremoloAutoPan(m) => m.set_param(param, value),
             SynthModule::HarmonicExciter(m) => m.set_param(param, value),
+            SynthModule::TubeSaturator8x(m) => m.set_param(param, value),
+            SynthModule::ModalResonator(m) => m.set_param(param, value),
             SynthModule::OutputSink(m) => m.set_param(param, value),
         }
     }
@@ -409,6 +439,8 @@ impl DspModule for SynthModule {
             SynthModule::StereoEqTilt(m) => m.reset(),
             SynthModule::TremoloAutoPan(m) => m.reset(),
             SynthModule::HarmonicExciter(m) => m.reset(),
+            SynthModule::TubeSaturator8x(m) => m.reset(),
+            SynthModule::ModalResonator(m) => m.reset(),
             SynthModule::OutputSink(m) => m.reset(),
         }
     }
@@ -442,6 +474,8 @@ impl DspModule for SynthModule {
             SynthModule::StereoEqTilt(m) => m.process(ctx, inputs, outputs),
             SynthModule::TremoloAutoPan(m) => m.process(ctx, inputs, outputs),
             SynthModule::HarmonicExciter(m) => m.process(ctx, inputs, outputs),
+            SynthModule::TubeSaturator8x(m) => m.process(ctx, inputs, outputs),
+            SynthModule::ModalResonator(m) => m.process(ctx, inputs, outputs),
             SynthModule::OutputSink(m) => m.process(ctx, inputs, outputs),
         }
     }

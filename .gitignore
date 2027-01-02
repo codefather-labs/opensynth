@@ -1,8 +1,9 @@
 # Companion project (separate git repository — never push with opensynth)
 pocket-sampler/
 
-# Local reference audio previews for A/B synth matching (never commit)
+# Local reference audio previews & generated demo WAV/MP3s (never commit)
 ref_audio/
+demos/
 
 # Rust build artifacts
 /target/

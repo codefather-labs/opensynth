@@ -1,4 +1,4 @@
-//! Non-linear Zero-Delay Feedback (ZDF / TPT) filters with adaptive 1x/2x/4x oversampling.
+//! Non-linear Zero-Delay Feedback (ZDF / TPT) filters with adaptive 1x/2x/4x/8x (384 kHz) oversampling.
 //! - MoogLadderFilter: 24 dB/oct classic Moog transistor ladder with drive & self-oscillation.
 //! - SvfFilter: TPT State Variable Filter (LP/BP/HP/Notch) with soft saturation, arbitrarily chainable.
 
@@ -113,7 +113,7 @@ impl DspModule for MoogLadderFilter {
 
     fn process(&mut self, ctx: &ProcessContext, inputs: &PortBuffers, outputs: &mut PortBuffers) {
         let len = ctx.block_size;
-        let os = (ctx.oversampling.max(1).min(4)) as usize;
+        let os = (ctx.oversampling.max(1).min(8)) as usize;
         let eff_sr = ctx.sample_rate.max(1000.0) * (os as f32);
         let ain = inputs.port(PortId(0));
         let ain_r = inputs.port(PortId(5));
@@ -258,7 +258,7 @@ impl DspModule for SvfFilter {
 
     fn process(&mut self, ctx: &ProcessContext, inputs: &PortBuffers, outputs: &mut PortBuffers) {
         let len = ctx.block_size;
-        let os = (ctx.oversampling.max(1).min(4)) as usize;
+        let os = (ctx.oversampling.max(1).min(8)) as usize;
         let eff_sr = ctx.sample_rate.max(1000.0) * (os as f32);
         let ain = inputs.port(PortId(0));
         let ain_r = inputs.port(PortId(5));

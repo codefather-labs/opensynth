@@ -23,6 +23,12 @@ pub const PNG_ICON_REVERB: &[u8] = include_bytes!("../assets/ui_omnifx/icon_reve
 pub const PNG_ICON_LFO: &[u8] = include_bytes!("../assets/ui_omnifx/icon_lfo.png");
 pub const PNG_ICON_ENV: &[u8] = include_bytes!("../assets/ui_omnifx/icon_env.png");
 pub const PNG_ICON_ADD: &[u8] = include_bytes!("../assets/ui_omnifx/icon_add.png");
+pub const PNG_ICON_MODAL: &[u8] = include_bytes!("../assets/ui_omnifx/icon_modal.png");
+pub const PNG_ICON_TUBE8X: &[u8] = include_bytes!("../assets/ui_omnifx/icon_tube8x.png");
+pub const PNG_BODY_STRING: &[u8] = include_bytes!("../assets/ui_omnifx/body_string.png");
+pub const PNG_BODY_WIND: &[u8] = include_bytes!("../assets/ui_omnifx/body_wind.png");
+pub const PNG_BODY_MEMBRANE: &[u8] = include_bytes!("../assets/ui_omnifx/body_membrane.png");
+pub const PNG_BODY_SOLID: &[u8] = include_bytes!("../assets/ui_omnifx/body_solid.png");
 
 pub const PNG_MICROFREAK_KEYBOARD: &[u8] =
     include_bytes!("../assets/ui_omnifx/microfreak_keyboard.png");
@@ -46,6 +52,12 @@ pub const ALL_EMBEDDED_SPRITES: &[(&str, &[u8])] = &[
     ("icon_lfo.png", PNG_ICON_LFO),
     ("icon_env.png", PNG_ICON_ENV),
     ("icon_add.png", PNG_ICON_ADD),
+    ("icon_modal.png", PNG_ICON_MODAL),
+    ("icon_tube8x.png", PNG_ICON_TUBE8X),
+    ("body_string.png", PNG_BODY_STRING),
+    ("body_wind.png", PNG_BODY_WIND),
+    ("body_membrane.png", PNG_BODY_MEMBRANE),
+    ("body_solid.png", PNG_BODY_SOLID),
     ("microfreak_keyboard.png", PNG_MICROFREAK_KEYBOARD),
     ("pitch_mod_panel.png", PNG_PITCH_MOD_PANEL),
 ];
@@ -77,6 +89,12 @@ pub struct UiRasterAtlas {
     pub icon_lfo: TextureHandle,
     pub icon_env: TextureHandle,
     pub icon_add: TextureHandle,
+    pub icon_modal: TextureHandle,
+    pub icon_tube8x: TextureHandle,
+    pub body_string: TextureHandle,
+    pub body_wind: TextureHandle,
+    pub body_membrane: TextureHandle,
+    pub body_solid: TextureHandle,
     pub microfreak_keyboard: TextureHandle,
     pub pitch_mod_panel: TextureHandle,
 }
@@ -105,12 +123,18 @@ impl UiRasterAtlas {
             icon_lfo: load_tex("omnifx_icon_lfo", PNG_ICON_LFO),
             icon_env: load_tex("omnifx_icon_env", PNG_ICON_ENV),
             icon_add: load_tex("omnifx_icon_add", PNG_ICON_ADD),
+            icon_modal: load_tex("omnifx_icon_modal", PNG_ICON_MODAL),
+            icon_tube8x: load_tex("omnifx_icon_tube8x", PNG_ICON_TUBE8X),
+            body_string: load_tex("omnifx_body_string", PNG_BODY_STRING),
+            body_wind: load_tex("omnifx_body_wind", PNG_BODY_WIND),
+            body_membrane: load_tex("omnifx_body_membrane", PNG_BODY_MEMBRANE),
+            body_solid: load_tex("omnifx_body_solid", PNG_BODY_SOLID),
             microfreak_keyboard: load_tex("omnifx_microfreak_keyboard", PNG_MICROFREAK_KEYBOARD),
             pitch_mod_panel: load_tex("omnifx_pitch_mod_panel", PNG_PITCH_MOD_PANEL),
         }
     }
 
-    /// Map any of the 28 OpenSynth `ModuleKind`s to its closest luminous raster icon sprite.
+    /// Map any of the 30 OpenSynth `ModuleKind`s to its closest luminous raster icon sprite.
     pub fn icon_for_module(&self, kind: ModuleKind) -> &TextureHandle {
         match kind {
             ModuleKind::AnalogOsc
@@ -119,6 +143,8 @@ impl UiRasterAtlas {
             | ModuleKind::FmOsc
             | ModuleKind::RingMod
             | ModuleKind::FreqShifter => &self.icon_osc,
+            ModuleKind::ModalResonator => &self.icon_modal,
+            ModuleKind::TubeSaturator8x => &self.icon_tube8x,
             ModuleKind::MoogLadderFilter
             | ModuleKind::SvfFilter
             | ModuleKind::CombFilter
@@ -136,6 +162,36 @@ impl UiRasterAtlas {
             ModuleKind::Lfo | ModuleKind::SampleAndHold => &self.icon_lfo,
             ModuleKind::AdsrEnv | ModuleKind::AttenuverterMix => &self.icon_env,
             ModuleKind::ExpressiveInput | ModuleKind::OutputSink => &self.icon_osc,
+        }
+    }
+
+    /// Physical-body icon sprite for `ModalResonator` (`0=String, 1=AirColumn, 2=Membrane, 3=SolidBody`).
+    pub fn icon_for_modal_body(&self, body_idx: usize) -> &TextureHandle {
+        match body_idx {
+            0 => &self.body_string,
+            1 => &self.body_wind,
+            2 => &self.body_membrane,
+            _ => &self.body_solid,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_24_omnifx_unleashed_sprites_decode_with_rgba_alpha() {
+        assert_eq!(ALL_EMBEDDED_SPRITES.len(), 24);
+        for &(name, bytes) in ALL_EMBEDDED_SPRITES {
+            let img = decode_png_color_image(bytes)
+                .unwrap_or_else(|e| panic!("sprite {name} failed decode: {e}"));
+            assert!(img.size[0] >= 16 && img.size[1] >= 16, "{name} too small");
+            // Newly sliced Stage A icons must be 128x128 with transparent corners
+            if name.starts_with("body_") || name == "icon_modal.png" || name == "icon_tube8x.png" {
+                assert_eq!(img.size, [128, 128], "{name} must be 128x128");
+                assert_eq!(img.pixels[0].a(), 0, "{name} top-left corner must be transparent");
+            }
         }
     }
 }

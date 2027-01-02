@@ -25,8 +25,9 @@ use crate::widgets::{
     knob_automation_hud, normalize_param, paint_adsr_curve, paint_canvas_backdrop,
     paint_capacitive_keyboard, paint_effector_visualizer, paint_filter_curve,
     paint_hero_oscilloscope, paint_jack_raster, paint_microfreak_keyboard_raster,
-    paint_omnifx_hero_stage, paint_pitch_mod_panel_raster, paint_stereo_meter_raster,
-    paint_styled_cable, rotary_knob_ex, rotary_knob_raster, HudDragTarget, KnobSweepVisual,
+    paint_modal_resonator_stage, paint_omnifx_hero_stage, paint_pitch_mod_panel_raster,
+    paint_stereo_meter_raster, paint_styled_cable, paint_tube8x_stage, rotary_knob_ex,
+    rotary_knob_raster, HudDragTarget, KnobSweepVisual,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +174,7 @@ pub struct RackUiState {
     pub pitch_strip: f32,
     pub mod_strip: f32,
     pub rack_view_expanded: bool,
+    pub oversampling: u8,
     res_monitor: ResourceMonitor,
 }
 
@@ -190,6 +192,7 @@ impl RackUiState {
             .map(|m| m.id);
         let live_state = Arc::new(Mutex::new(LiveStateSnapshot {
             theme: theme.label().to_string(),
+            oversampling: 8,
             master_reverb,
             preset: preset.clone(),
         }));
@@ -232,8 +235,28 @@ impl RackUiState {
             pitch_strip: 0.0,
             mod_strip: 0.25,
             rack_view_expanded: false,
+            oversampling: 8,
             res_monitor: ResourceMonitor::new(),
         }
+    }
+
+    /// Update a parameter on a module in the active preset and push lock-free to the audio thread.
+    pub fn set_module_param(&mut self, node_id: u16, param_id: u8, value: f32) {
+        if let Some(m) = self.preset.modules.iter_mut().find(|m| m.id == node_id) {
+            if let Some(p) = m.params.iter_mut().find(|p| p.id == param_id) {
+                p.value = value;
+            } else {
+                m.params.push(opensynth_preset::PresetParam {
+                    id: param_id,
+                    value,
+                });
+            }
+        }
+        self.push_cmd(AudioCommand::SetParam {
+            node: NodeId(node_id),
+            param: ParamId(param_id),
+            value,
+        });
     }
 
     /// Update the capacitive PITCH strip (-1.0..=1.0 -> ±2 semitones bend) and push lock-free to audio.
@@ -473,6 +496,8 @@ impl RackUiState {
             | ModuleKind::StereoEqTilt
             | ModuleKind::TremoloAutoPan => Some((0u8, 1u8, 4u8, 5u8)),
             ModuleKind::BbdChorus | ModuleKind::HarmonicExciter => Some((0u8, 1u8, 5u8, 6u8)),
+            ModuleKind::TubeSaturator8x => Some((0u8, 5u8, 4u8, 6u8)),
+            ModuleKind::ModalResonator => Some((0u8, 0u8, 4u8, 5u8)),
             _ => None,
         };
         let mono_proc_ports = match kind {
@@ -640,6 +665,7 @@ impl RackUiState {
     fn sync_live_state(&self) {
         if let Ok(mut s) = self.live_state.lock() {
             s.theme = self.theme.label().to_string();
+            s.oversampling = self.oversampling;
             s.master_reverb = self.master_reverb;
             s.preset = self.preset.clone();
         }
@@ -797,6 +823,13 @@ impl RackUiState {
                     decay: self.master_reverb[1],
                     damping: self.master_reverb[2],
                 });
+            }
+            LiveUiEvent::SetOversampling { factor } => {
+                let sanitized = opensynth_core::dsp::sanitize_oversampling(factor);
+                self.oversampling = sanitized;
+                self.push_cmd(AudioCommand::SetProfile(
+                    EngineProfile::for_tier(self.preview_tier, 48_000.0).with_oversampling(sanitized),
+                ));
             }
             LiveUiEvent::SetKnobAutoSweep {
                 node_id,
@@ -1273,6 +1306,7 @@ impl RackUiState {
                                     ModuleKind::StereoDelay,
                                 ]),
                                 ("ANALOG & TONE FX", &[
+                                    ModuleKind::TubeSaturator8x,
                                     ModuleKind::HarmonicExciter,
                                     ModuleKind::TapeSatComp,
                                     ModuleKind::FormantFilter,
@@ -1285,7 +1319,8 @@ impl RackUiState {
                                     ModuleKind::RingMod,
                                     ModuleKind::OverdriveWavefolder,
                                 ]),
-                                ("OSCILLATORS", &[
+                                ("OSCILLATORS & PHYSICAL", &[
+                                    ModuleKind::ModalResonator,
                                     ModuleKind::AnalogOsc,
                                     ModuleKind::WavetableOsc,
                                     ModuleKind::SupersawOsc,
@@ -2249,7 +2284,47 @@ impl RackUiState {
                         self.load_preset_index(idx);
                     }
 
-                    ui.add_space(10.0);
+                    ui.add_space(8.0);
+                    // Unleashed Oversampling Tier Pill: [ 2x | 4x | 8x 384kHz ]
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgb(18, 21, 27))
+                        .stroke(Stroke::new(1.0_f32, tokens.card_border))
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::symmetric(4, 2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
+                                for &(os_val, lbl) in &[(2u8, "2x"), (4u8, "4x"), (8u8, "8x 384kHz")] {
+                                    let active = self.oversampling == os_val;
+                                    let fill = if active && os_val == 8 {
+                                        Color32::from_rgb(245, 158, 11)
+                                    } else if active {
+                                        Color32::from_rgb(31, 209, 165)
+                                    } else {
+                                        Color32::from_rgb(26, 30, 38)
+                                    };
+                                    let txt_col = if active {
+                                        Color32::from_rgb(14, 17, 22)
+                                    } else {
+                                        tokens.text_muted
+                                    };
+                                    let btn = egui::Button::new(
+                                        RichText::new(lbl).monospace().size(9.5).strong().color(txt_col),
+                                    )
+                                    .fill(fill)
+                                    .corner_radius(4.0);
+                                    if ui.add(btn).clicked() {
+                                        self.oversampling = os_val;
+                                        self.push_cmd(AudioCommand::SetProfile(
+                                            EngineProfile::for_tier(self.preview_tier, 48_000.0)
+                                                .with_oversampling(os_val),
+                                        ));
+                                    }
+                                }
+                            });
+                        });
+
+                    ui.add_space(6.0);
                     // Live CPU % & RAM MB Resource Telemetry Pill
                     let res = self.res_monitor.poll();
                     let cpu_col = if res.cpu_percent > 70.0 {
@@ -2842,6 +2917,8 @@ impl RackUiState {
                                 // Short module label centered at bottom
                                 let short_name = match kind {
                                     ModuleKind::HarmonicExciter => "Harmonics",
+                                    ModuleKind::TubeSaturator8x => "Tube 8x",
+                                    ModuleKind::ModalResonator => "Modal",
                                     ModuleKind::MoogLadderFilter => "Moog LP",
                                     ModuleKind::SvfFilter => "SVF Filter",
                                     ModuleKind::TapeSatComp => "Saturation",
@@ -2905,26 +2982,80 @@ impl RackUiState {
                 let (hero_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, hero_h), Sense::hover());
                 let (cut, res) = self.active_filter_params();
                 let (sat_drv, h_even, h_odd, h_air, h_sub) = self.active_harmonics_and_sat_params();
-                let focus_harmonics = self
+                let sel_mod_info = self
                     .selected_module_id
                     .and_then(|id| self.preset.modules.iter().find(|m| m.id == id))
-                    .map(|m| matches!(m.kind.as_str(), "HarmonicExciter" | "TapeSatComp" | "OverdriveWavefolder" | "LoFiCrusher"))
+                    .map(|m| (m.id, m.kind.clone(), m.params.clone()));
+                let focus_harmonics = sel_mod_info
+                    .as_ref()
+                    .map(|(_, k, _)| matches!(k.as_str(), "HarmonicExciter" | "TapeSatComp" | "OverdriveWavefolder" | "LoFiCrusher" | "TubeSaturator8x"))
                     .unwrap_or(false);
-                paint_omnifx_hero_stage(
-                    ui,
-                    hero_rect,
-                    &self.scope_ring,
-                    self.anim_phase,
-                    cut,
-                    res,
-                    sat_drv,
-                    h_even,
-                    h_odd,
-                    h_air,
-                    h_sub,
-                    focus_harmonics,
-                    tokens,
-                );
+                match sel_mod_info.as_ref().map(|(_, k, _)| k.as_str()) {
+                    Some("ModalResonator") => {
+                        let (mid, _, params) = sel_mod_info.as_ref().unwrap();
+                        let get_p = |pid: u8, def: f32| {
+                            params.iter().find(|p| p.id == pid).map(|p| p.value).unwrap_or(def)
+                        };
+                        let body = (get_p(0, 0.0).clamp(0.0, 3.0) + 0.5) as u8;
+                        let mat = get_p(1, 0.35);
+                        let brt = get_p(3, 0.65);
+                        let pos = get_p(5, 0.27);
+                        let left_rect = Rect::from_min_size(hero_rect.min, Vec2::new(hero_rect.width() * 0.44, hero_rect.height()));
+                        let right_rect = Rect::from_min_max(
+                            Pos2::new(left_rect.right() + 10.0, hero_rect.top()),
+                            hero_rect.max,
+                        );
+                        paint_omnifx_hero_stage(
+                            ui, left_rect, &self.scope_ring, self.anim_phase, cut, res,
+                            sat_drv, h_even, h_odd, h_air, h_sub, false, tokens,
+                        );
+                        if let Some(new_body) = paint_modal_resonator_stage(
+                            ui, right_rect, body, mat, brt, pos, self.raster_atlas.as_ref(), tokens,
+                        ) {
+                            self.set_module_param(*mid, 0, new_body as f32);
+                        }
+                    }
+                    Some("TubeSaturator8x") => {
+                        let (mid, _, params) = sel_mod_info.as_ref().unwrap();
+                        let get_p = |pid: u8, def: f32| {
+                            params.iter().find(|p| p.id == pid).map(|p| p.value).unwrap_or(def)
+                        };
+                        let drv = get_p(0, 3.2);
+                        let bias = get_p(1, 0.35);
+                        let topo = (get_p(2, 0.0).clamp(0.0, 3.0) + 0.5) as u8;
+                        let left_rect = Rect::from_min_size(hero_rect.min, Vec2::new(hero_rect.width() * 0.44, hero_rect.height()));
+                        let right_rect = Rect::from_min_max(
+                            Pos2::new(left_rect.right() + 10.0, hero_rect.top()),
+                            hero_rect.max,
+                        );
+                        paint_omnifx_hero_stage(
+                            ui, left_rect, &self.scope_ring, self.anim_phase, cut, res,
+                            sat_drv, h_even, h_odd, h_air, h_sub, true, tokens,
+                        );
+                        if let Some(new_topo) = paint_tube8x_stage(
+                            ui, right_rect, drv, bias, topo, self.oversampling, tokens,
+                        ) {
+                            self.set_module_param(*mid, 2, new_topo as f32);
+                        }
+                    }
+                    _ => {
+                        paint_omnifx_hero_stage(
+                            ui,
+                            hero_rect,
+                            &self.scope_ring,
+                            self.anim_phase,
+                            cut,
+                            res,
+                            sat_drv,
+                            h_even,
+                            h_odd,
+                            h_air,
+                            h_sub,
+                            focus_harmonics,
+                            tokens,
+                        );
+                    }
+                }
 
                 ui.add_space(8.0);
 
@@ -2986,7 +3117,11 @@ impl RackUiState {
                                         let mut changed_params: Vec<(u8, f32)> = Vec::new();
                                         let use_titanium = matches!(
                                             kind,
-                                            ModuleKind::HarmonicExciter | ModuleKind::TapeSatComp | ModuleKind::MoogLadderFilter
+                                            ModuleKind::HarmonicExciter
+                                                | ModuleKind::TapeSatComp
+                                                | ModuleKind::MoogLadderFilter
+                                                | ModuleKind::TubeSaturator8x
+                                                | ModuleKind::ModalResonator
                                         );
                                         for (pi, pd) in p_descs.iter().take(8).enumerate() {
                                             let mut val = self.preset.modules[m_idx]

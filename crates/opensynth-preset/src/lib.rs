@@ -4,6 +4,7 @@ pub mod factory;
 pub mod legends;
 pub mod library;
 pub mod m4_presets;
+pub mod unleashed;
 
 use opensynth_core::{
     Cable, EngineProfile, GraphCompiler, GraphError, ModuleKind, NodeId, ParamId, PatchBlueprint,
